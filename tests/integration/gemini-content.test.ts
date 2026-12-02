@@ -170,4 +170,41 @@ describe('Gemini Web Content Bridge Integration', () => {
     expect(status.authenticated).toBe(true);
     expect(status.interfaceReady).toBe(true);
   });
+
+  it('refuses to click disabled Send button and detects generation ending without output', async () => {
+    const disabledDoc = buildAuthenticatedGeminiDoc();
+    const sendBtn = disabledDoc.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    sendBtn.disabled = true;
+    const disabledCtrl = createGeminiContentController(disabledDoc, 'https://gemini.google.com/app');
+
+    const disabledRes = await disabledCtrl.handleMessage({
+      type: 'GEMINI_SEND_PROMPT',
+      payload: { prompt: 'Disabled button test', timeoutMs: 5000 },
+    });
+    expect(disabledRes.ok).toBe(false);
+    expect(disabledRes.error?.code).toBe('GEMINI_UI_CHANGED');
+
+    const incompleteDoc = buildAuthenticatedGeminiDoc();
+    const incompleteSend = incompleteDoc.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const inputArea = incompleteDoc.querySelector('input-area-v2')!;
+    incompleteSend.addEventListener('click', () => {
+      incompleteSend.style.display = 'none';
+      const stopBtn = incompleteDoc.createElement('button');
+      stopBtn.setAttribute('aria-label', 'Stop response');
+      stopBtn.textContent = 'Stop';
+      inputArea.appendChild(stopBtn);
+      // Generation ends abruptly without appending any <model-response>
+      setTimeout(() => {
+        stopBtn.remove();
+        incompleteSend.style.display = '';
+      }, 60);
+    });
+    const incompleteCtrl = createGeminiContentController(incompleteDoc, 'https://gemini.google.com/app');
+    const incRes = await incompleteCtrl.handleMessage({
+      type: 'GEMINI_SEND_PROMPT',
+      payload: { prompt: 'Empty stop test', timeoutMs: 8000 },
+    });
+    expect(incRes.ok).toBe(false);
+    expect(incRes.error?.code).toBe('GEMINI_INCOMPLETE_RESPONSE');
+  }, 10000);
 });

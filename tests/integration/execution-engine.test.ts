@@ -445,4 +445,122 @@ describe('AutonomousExecutionEngine Integration', () => {
       await new Promise<void>((resolve) => fallbackServer.close(() => resolve()));
     }
   });
+
+  it('never hijacks Gemini tab, records permissionRequiredUrl on PERMISSION_DENIED, and never claims completed when final verification fails', async () => {
+    const tabCtrl = new BrowserTabController();
+    // Simulate only Gemini tab + restricted URL existing initially
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 90, url: 'https://gemini.google.com/app', title: 'Google Gemini', active: true } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockImplementation(async (id) => ({
+      id,
+      url: id === 90 ? 'https://gemini.google.com/app' : 'https://en.wikipedia.org/wiki/AI',
+      title: 'Target Tab',
+      active: true,
+      status: 'complete',
+    } as chrome.tabs.Tab));
+
+    let callCount = 0;
+    const scripted = [
+      JSON.stringify({
+        objective: 'Verify final check honesty',
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Complete single task',
+            priority: 'high',
+            dependencies: [],
+            executionMethod: 'verification',
+            completionCriteria: 'Done',
+          },
+        ],
+      }),
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'complete_task',
+        rationale: 'Done',
+        expectedOutcome: 'Proceed to final verification',
+      }),
+      // Final verification returns malformed non-JSON -> must pause honestly, not mark completed!
+      'Not valid verification JSON at all',
+    ];
+
+    const fakeGemini = {
+      checkStatus: vi.fn(async () => ({
+        state: 'connected' as const,
+        tabId: 90,
+        url: 'https://gemini.google.com/app',
+        title: 'Google Gemini',
+        authenticated: true,
+        interfaceReady: true,
+        isGenerating: false,
+        messageCount: 0,
+        lastCheckedAt: Date.now(),
+      })),
+      sendPrompt: vi.fn(async () => {
+        const text = scripted[callCount] ?? scripted[scripted.length - 1]!;
+        callCount++;
+        return {
+          text,
+          responseIndex: callCount,
+          conversationUrl: 'https://gemini.google.com/app',
+          completedAt: Date.now(),
+          durationMs: 10,
+          tabId: 90,
+        };
+      }),
+      cancelPrompt: vi.fn(async () => true),
+    } as unknown as GeminiWebBridge;
+
+    const engine = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+
+    const initialState = await engine.startTask({ objective: 'Verify final check honesty' });
+    // Must never target Gemini tab 90 as automation target
+    expect(initialState.targetTabId).toBeNull();
+
+    await vi.waitFor(
+      () => {
+        expect(engine.getState()?.status).toBe('paused');
+      },
+      { timeout: 5000 }
+    );
+    expect(engine.getState()?.finalVerification?.objectiveCompleted).toBe(false);
+    expect(engine.getState()?.blockerReason).toMatch(/verification failed/i);
+
+    // Also verify PERMISSION_DENIED records permissionRequiredUrl cleanly
+    callCount = 0;
+    vi.spyOn(tabCtrl, 'observePage').mockRejectedValue(
+      new (await import('@/shared/errors')).CodePilotError(
+        'BROWSER',
+        'PERMISSION_DENIED',
+        'Site permission is required.'
+      )
+    );
+    const engine2 = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 205, url: 'https://en.wikipedia.org/wiki/AI', title: 'Wikipedia', active: true } as chrome.tabs.Tab,
+    ]);
+    await engine2.startTask({ objective: 'Read Wikipedia' });
+    await vi.waitFor(
+      () => {
+        expect(engine2.getState()?.status).toBe('paused');
+      },
+      { timeout: 5000 }
+    );
+    expect(engine2.getState()?.permissionRequiredUrl).toBe('https://en.wikipedia.org/wiki/AI');
+  });
 });

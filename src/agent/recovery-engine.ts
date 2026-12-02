@@ -34,6 +34,7 @@ export function classifyFailure(err: unknown): { kind: FailureKind; serialized: 
     case 'ELEMENT_AMBIGUOUS':
       return { kind: 'element_not_found', serialized };
     case 'GEMINI_TIMEOUT':
+    case 'GEMINI_INCOMPLETE_RESPONSE':
     case 'API_TIMEOUT':
       return { kind: 'gemini_timeout', serialized };
     case 'GEMINI_TAB_NOT_FOUND':

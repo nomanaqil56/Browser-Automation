@@ -11,6 +11,14 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const CANDIDATES = [
   {
+    name: 'Google Chrome',
+    paths: [
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      path.join(os.homedir(), 'AppData\\Local\\Google\\Chrome\\Application\\chrome.exe'),
+    ],
+  },
+  {
     name: 'Microsoft Edge',
     paths: [
       'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -49,7 +57,9 @@ async function verifyBrowser(name, executablePath, testUrl) {
     const targetPage = await context.newPage();
     await targetPage.goto(testUrl, { waitUntil: 'load', timeout: 15000 });
 
+    const pageErrors = [];
     const sidePanel = await context.newPage();
+    sidePanel.on('pageerror', (err) => pageErrors.push(err.message));
     await sidePanel.goto(`chrome-extension://${extId}/sidepanel/index.html`, {
       waitUntil: 'load',
       timeout: 15000,
@@ -61,7 +71,11 @@ async function verifyBrowser(name, executablePath, testUrl) {
     });
     await sidePanel.getByText('Agent Dashboard').waitFor({ state: 'visible', timeout: 10000 });
 
-    console.log(`[PASS] ${name}: unpacked MV3 loaded, SW active (${extId}), Side Panel rendered.`);
+    if (pageErrors.length > 0) {
+      throw new Error(`Uncaught Side Panel errors: ${pageErrors.join(' | ')}`);
+    }
+
+    console.log(`[PASS] ${name}: unpacked MV3 loaded, SW active (${extId}), Side Panel rendered cleanly (0 runtime errors).`);
     return { name, ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

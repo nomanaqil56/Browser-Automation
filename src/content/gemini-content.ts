@@ -336,6 +336,19 @@ function populateComposer(composer: HTMLElement, prompt: string): void {
   composer.classList.remove('ql-blank');
 
   try {
+    const sel = composer.ownerDocument.getSelection?.();
+    if (sel) {
+      const range = composer.ownerDocument.createRange();
+      range.selectNodeContents(composer);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  } catch {
+    // Ignore selection errors in headless/synthetic DOMs
+  }
+
+  try {
     composer.dispatchEvent(
       new InputEvent('input', {
         bubbles: true,
@@ -367,7 +380,8 @@ export function createGeminiContentController(targetDoc: Document = document, ov
     }
 
     return new Promise((resolve, reject) => {
-      const root = targetDoc.querySelector('input-container') ?? targetDoc.body;
+      const root =
+        targetDoc.querySelector('input-container, input-area-v2') ?? targetDoc.body;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -386,14 +400,16 @@ export function createGeminiContentController(targetDoc: Document = document, ov
         settled = true;
         observer.disconnect();
         const btn = findGeminiSendButton(targetDoc);
-        if (btn) {
+        if (isSendButtonEnabled(btn)) {
           resolve(btn);
         } else {
           reject(
             new CodePilotError(
               'GEMINI',
               'GEMINI_UI_CHANGED',
-              'Gemini Send button could not be found or enabled after entering the prompt.'
+              btn
+                ? 'Gemini Send button remained disabled after entering the prompt.'
+                : 'Gemini Send button could not be found after entering the prompt.'
             )
           );
         }
@@ -428,8 +444,30 @@ export function createGeminiContentController(targetDoc: Document = document, ov
         'a[aria-label="New chat"], button[aria-label*="New chat" i]'
       ) as HTMLElement | null;
       if (newChatEl) {
+        const prevContainerCount = getResponseContainers(targetDoc).length;
         newChatEl.click();
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finishWait = () => {
+            if (done) return;
+            done = true;
+            obs?.disconnect();
+            clearTimeout(waitTimer);
+            resolve();
+          };
+          const obs =
+            targetDoc.body && prevContainerCount > 0
+              ? new MutationObserver(() => {
+                  if (getResponseContainers(targetDoc).length === 0 && findGeminiComposer(targetDoc)) {
+                    finishWait();
+                  }
+                })
+              : null;
+          if (obs && targetDoc.body) {
+            obs.observe(targetDoc.body, { childList: true, subtree: true });
+          }
+          const waitTimer = setTimeout(finishWait, prevContainerCount > 0 ? 1500 : 200);
+        });
       }
     }
 
@@ -477,14 +515,17 @@ export function createGeminiContentController(targetDoc: Document = document, ov
     return new Promise<GeminiPromptCompletion>((resolve, reject) => {
       let settled = false;
       let generationStarted = false;
+      let sawStopButton = false;
       let lastObservedText = '';
       let settleTimer: ReturnType<typeof setTimeout> | null = null;
+      let emptySettleTimer: ReturnType<typeof setTimeout> | null = null;
       let hardTimeout: ReturnType<typeof setTimeout> | null = null;
       let watchdogInterval: ReturnType<typeof setInterval> | null = null;
       let observer: MutationObserver | null = null;
 
       const cleanup = () => {
         if (settleTimer) clearTimeout(settleTimer);
+        if (emptySettleTimer) clearTimeout(emptySettleTimer);
         if (hardTimeout) clearTimeout(hardTimeout);
         if (watchdogInterval) clearInterval(watchdogInterval);
         observer?.disconnect();
@@ -580,6 +621,13 @@ export function createGeminiContentController(targetDoc: Document = document, ov
         if (status.isGenerating || hasNewContainer || textChangedFromBefore) {
           generationStarted = true;
         }
+        if (status.isGenerating) {
+          sawStopButton = true;
+          if (emptySettleTimer) {
+            clearTimeout(emptySettleTimer);
+            emptySettleTimer = null;
+          }
+        }
 
         if (!generationStarted) return;
 
@@ -593,6 +641,10 @@ export function createGeminiContentController(targetDoc: Document = document, ov
         }
 
         if (textChangedFromBefore) {
+          if (emptySettleTimer) {
+            clearTimeout(emptySettleTimer);
+            emptySettleTimer = null;
+          }
           if (currentText !== lastObservedText || !settleTimer) {
             lastObservedText = currentText;
             if (settleTimer) clearTimeout(settleTimer);
@@ -607,6 +659,26 @@ export function createGeminiContentController(targetDoc: Document = document, ov
               }
             }, 600);
           }
+        } else if (sawStopButton && !emptySettleTimer) {
+          emptySettleTimer = setTimeout(() => {
+            const latestStatus = inspectGeminiDomState(targetDoc, getUrl());
+            if (latestStatus.isGenerating) return;
+            const finalContainers = getResponseContainers(targetDoc);
+            const checkNode =
+              finalContainers.length > beforeCount
+                ? finalContainers[finalContainers.length - 1]
+                : undefined;
+            const checkText = checkNode ? extractCleanResponseText(checkNode) : '';
+            if (!checkText.trim()) {
+              fail(
+                new CodePilotError(
+                  'GEMINI',
+                  'GEMINI_INCOMPLETE_RESPONSE',
+                  'Gemini finished or stopped generating without producing a response.'
+                )
+              );
+            }
+          }, 1500);
         }
       };
 

@@ -1,4 +1,5 @@
 import { parseAgentMarkdown } from '@/agent/agent-md-parser';
+import { isRestrictedBrowserUrl } from '@/background/permissions';
 import { classifyActionCategory, validateActionPolicy } from '@/agent/action-validator';
 import {
   getNextRunnableTask,
@@ -11,7 +12,7 @@ import { buildRecoveryPlan } from '@/agent/recovery-engine';
 import { checkExecutionLimits, computeActionFingerprint, detectActionLoop } from '@/agent/safety-guardrails';
 import type { AIClient } from '@/ai/ai-client';
 import type { BrowserTabController } from '@/browser/tab-controller';
-import type { GeminiWebBridge } from '@/gemini/gemini-bridge';
+import { type GeminiWebBridge, isGeminiUrl } from '@/gemini/gemini-bridge';
 import {
   buildFinalVerificationPrompt,
   buildNextActionPrompt,
@@ -654,8 +655,19 @@ export class AutonomousExecutionEngine {
     const agentMd = await loadAgentMarkdown();
     const parsedInstructions = parseAgentMarkdown(agentMd);
 
-    const targetTab = await this.deps.tabController.resolveTargetTab(params.targetTabId);
-    const resolvedTargetTabId = targetTab.id ?? null;
+    let resolvedTargetTabId: number | null = null;
+    try {
+      const targetTab = await this.deps.tabController.resolveTargetTab(params.targetTabId);
+      if (
+        typeof targetTab.id === 'number' &&
+        !isGeminiUrl(targetTab.url) &&
+        !isRestrictedBrowserUrl(targetTab.url)
+      ) {
+        resolvedTargetTabId = targetTab.id;
+      }
+    } catch {
+      resolvedTargetTabId = null;
+    }
 
     let resolvedGeminiTabId = params.geminiTabId ?? settings.ai.geminiWeb.preferredTabId;
     if (settings.ai.mode === 'gemini_web') {
@@ -712,11 +724,11 @@ export class AutonomousExecutionEngine {
       settings,
     });
 
-    if (params.startUrl && typeof resolvedTargetTabId === 'number') {
+    if (params.startUrl) {
       const navAction: ProposedAction = {
         actionId: makeId('act'),
         taskId: 'task-000',
-        type: 'navigate',
+        type: typeof resolvedTargetTabId === 'number' ? 'navigate' : 'open_tab',
         rationale: 'Open user-requested target URL before planning.',
         url: params.startUrl,
         expectedOutcome: `Target URL ${params.startUrl} loads.`,
@@ -729,7 +741,19 @@ export class AutonomousExecutionEngine {
         settings,
       });
       if (!decision.requiresApproval) {
-        await this.deps.tabController.navigateTab(resolvedTargetTabId, params.startUrl);
+        if (typeof resolvedTargetTabId === 'number') {
+          await this.deps.tabController.navigateTab(resolvedTargetTabId, params.startUrl);
+        } else {
+          const openedRes = await this.deps.tabController.executeAction({
+            tabId: 0,
+            action: navAction,
+          });
+          const dataObj = openedRes.data as { newTargetTabId?: number | null } | undefined;
+          if (typeof dataObj?.newTargetTabId === 'number' && this.state) {
+            this.state = { ...this.state, targetTabId: dataObj.newTargetTabId };
+            await this.persistState();
+          }
+        }
       }
     }
 
@@ -901,8 +925,18 @@ export class AutonomousExecutionEngine {
 
       // 1. OBSERVE
       if (typeof this.state.targetTabId !== 'number') {
-        const fallbackTab = await this.deps.tabController.resolveTargetTab(null);
-        this.state = { ...this.state, targetTabId: fallbackTab.id ?? null };
+        try {
+          const fallbackTab = await this.deps.tabController.resolveTargetTab(null);
+          if (
+            typeof fallbackTab.id === 'number' &&
+            !isGeminiUrl(fallbackTab.url) &&
+            !isRestrictedBrowserUrl(fallbackTab.url)
+          ) {
+            this.state = { ...this.state, targetTabId: fallbackTab.id };
+          }
+        } catch {
+          // No controllable non-Gemini tab open yet; allow planner/open_tab to open target page
+        }
       }
 
       await this.logActivity({
@@ -914,16 +948,72 @@ export class AutonomousExecutionEngine {
         settings,
       });
 
-      const observation = await this.deps.tabController.observePage(
-        this.state.targetTabId!,
-        this.state.parsedInstructions.aiCommunicationRules.maxContextChars
-      );
-      this.state = {
-        ...this.state,
-        lastObservation: observation,
-        tabObservations: this.recordTabObservation(observation),
-      };
-      await this.persistState();
+      let observation: PageObservation;
+      if (typeof this.state.targetTabId === 'number') {
+        const currentTabId = this.state.targetTabId;
+        try {
+          observation = await this.deps.tabController.observePage(
+            currentTabId,
+            this.state.parsedInstructions.aiCommunicationRules.maxContextChars
+          );
+          this.state = {
+            ...this.state,
+            permissionRequiredUrl: undefined,
+            lastObservation: observation,
+            tabObservations: this.recordTabObservation(observation),
+          };
+          await this.persistState();
+        } catch (err) {
+          const serialized = serializeError(err, 'BROWSER');
+          if (serialized.code === 'PERMISSION_DENIED') {
+            const tabInfo = await chrome.tabs?.get?.(currentTabId).catch(() => null);
+            this.state = {
+              ...this.state,
+              permissionRequiredUrl: tabInfo?.url ?? this.state.lastObservation?.url,
+            };
+            await this.persistState();
+            throw err;
+          }
+          if (serialized.code === 'TAB_UNAVAILABLE' || serialized.code === 'UNSUPPORTED_WEBSITE') {
+            this.state = { ...this.state, targetTabId: null };
+            observation = {
+              tabId: 0,
+              url: 'about:blank',
+              title: 'No Controllable Webpage Tab Open',
+              origin: 'about:blank',
+              timestamp: Date.now(),
+              visibleTextSummary:
+                'Current tab is unavailable, closed, or a restricted browser internal page. Use open_tab with a valid http(s) URL to open the target website.',
+              headings: [],
+              interactiveElements: [],
+              alertsOrErrors: [serialized.message],
+              platform: 'unsupported',
+              isAssessmentRestricted: false,
+              assessmentIndicators: [],
+              domSignature: 'empty-no-tab',
+            };
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        observation = {
+          tabId: 0,
+          url: 'about:blank',
+          title: 'No Controllable Webpage Tab Open',
+          origin: 'about:blank',
+          timestamp: Date.now(),
+          visibleTextSummary:
+            'No controllable non-Gemini webpage tab is currently selected. Use open_tab with a valid http(s) URL to open the target website.',
+          headings: [],
+          interactiveElements: [],
+          alertsOrErrors: [],
+          platform: 'unsupported',
+          isAssessmentRestricted: false,
+          assessmentIndicators: [],
+          domSignature: 'empty-no-tab',
+        };
+      }
 
       if (this.state.status !== 'running' || this.runAbortController?.signal.aborted) break;
 
@@ -1189,7 +1279,7 @@ export class AutonomousExecutionEngine {
       });
 
       const execResult = await this.deps.tabController.executeAction({
-        tabId: this.state.targetTabId!,
+        tabId: this.state.targetTabId ?? 0,
         action,
         insertCodeViaMainWorld: this.deps.insertCodeViaMainWorld,
         enableScreenshots: settings.agent.enableScreenshots,
@@ -1296,9 +1386,9 @@ export class AutonomousExecutionEngine {
       instructions: this.state.parsedInstructions,
     });
 
-    let completed = isPlanComplete(activePlan);
-    let summary = 'All planned tasks completed.';
-    let remainingGaps: string[] = [];
+    let completed: boolean;
+    let summary: string;
+    let remainingGaps: string[];
 
     try {
       const verifyRaw = await this.requestReasoning({
@@ -1313,8 +1403,11 @@ export class AutonomousExecutionEngine {
       completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
       summary = parsed.summary;
       remainingGaps = parsed.remainingGaps;
-    } catch {
-      // If verification prompt fails after all tasks succeeded, report honest task completion summary
+    } catch (err) {
+      const serialized = serializeError(err, 'AI');
+      completed = false;
+      summary = `All planned tasks executed, but final verification failed (${serialized.message}). Inspect the page and click Resume or Retry to verify completion.`;
+      remainingGaps = [serialized.message];
     }
 
     if (!this.state) return;
@@ -1372,9 +1465,21 @@ export class AutonomousExecutionEngine {
       return;
     }
 
+    let permissionUrl = this.state.permissionRequiredUrl;
+    const serializedErr = serializeError(err, 'AGENT');
+    if (serializedErr.code === 'PERMISSION_DENIED' && !permissionUrl) {
+      if (typeof this.state.targetTabId === 'number') {
+        const tabInfo = await chrome.tabs?.get?.(this.state.targetTabId).catch(() => null);
+        permissionUrl = tabInfo?.url ?? this.state.lastObservation?.url;
+      } else {
+        permissionUrl = this.state.lastObservation?.url;
+      }
+    }
+
     const nextRetries = { ...this.state.retryCounters, [currentTaskId]: currentAttempts };
     this.state = {
       ...this.state,
+      permissionRequiredUrl: permissionUrl,
       retryCounters: nextRetries,
       recoveryNotes: [...this.state.recoveryNotes, recovery.userMessage].slice(-20),
     };
@@ -1558,6 +1663,7 @@ export class AutonomousExecutionEngine {
       plan: nextPlan,
       retryCounters: nextRetries,
       blockerReason: undefined,
+      permissionRequiredUrl: undefined,
     };
     return this.resume();
   }

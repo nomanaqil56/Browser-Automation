@@ -3,6 +3,7 @@ import { CodePilotError } from '@/shared/errors';
 import type {
   ActionCategory,
   AgentInstructions,
+  BrowserActionType,
   ExtensionSettings,
   PageObservation,
   ProposedAction,
@@ -118,13 +119,29 @@ export function validateActionPolicy(params: {
   const action = validateProposedAction(params.rawAction, params.fallbackTaskId);
   const { currentObservation, instructions, settings } = params;
 
-  // Never interact with blocked origins (chrome://, accounts.google.com, etc.)
+  const isUnselectedPlaceholder =
+    currentObservation?.tabId === 0 &&
+    currentObservation.url === 'about:blank' &&
+    currentObservation.domSignature === 'empty-no-tab';
+  const placeholderAllowedActions = new Set<BrowserActionType>([
+    'open_tab',
+    'switch_tab',
+    'replan',
+    'complete_task',
+    'ask_user',
+    'fail_task',
+  ]);
+
+  // Never interact with blocked origins (chrome://, accounts.google.com, etc.),
+  // while permitting opening a clean http(s) tab when no controllable tab is selected yet.
   if (currentObservation?.url && isOriginBlocked(currentObservation.url, instructions.browserPermissions.blockedOrigins)) {
-    throw new CodePilotError(
-      'AGENT',
-      'ORIGIN_BLOCKED',
-      `Current page origin (${currentObservation.url}) is blocked by safety rules.`
-    );
+    if (!isUnselectedPlaceholder || !placeholderAllowedActions.has(action.type)) {
+      throw new CodePilotError(
+        'AGENT',
+        'ORIGIN_BLOCKED',
+        `Current page origin (${currentObservation.url}) is blocked by safety rules.`
+      );
+    }
   }
 
   let requiresApproval = action.requiresApproval === true;

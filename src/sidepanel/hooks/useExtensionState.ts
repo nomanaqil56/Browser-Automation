@@ -345,6 +345,15 @@ export function useExtensionState() {
       if (msg.type === 'AGENT_STATE_CHANGED' && msg.payload) {
         const nextAgentState = msg.payload as unknown as AutonomousSessionState;
         setAgentState(nextAgentState);
+        if (typeof nextAgentState.targetTabId === 'number') {
+          setSelectedTargetTabId((prev) => {
+            if (prev !== nextAgentState.targetTabId) {
+              void refreshBrowserTabs();
+              return nextAgentState.targetTabId;
+            }
+            return prev;
+          });
+        }
         if (nextAgentState.status === 'completed' || nextAgentState.status === 'stopped') {
           void loadAutonomousHistory().then(setAgentHistory).catch(() => undefined);
           void loadLocalAgentLogs().then(setLocalAgentLogs).catch(() => undefined);

@@ -48,7 +48,7 @@ export class BrowserTabController {
       primary &&
       typeof primary.id === 'number' &&
       primary.url &&
-      !primary.url.startsWith('chrome-extension://') &&
+      !isRestrictedBrowserUrl(primary.url) &&
       !isGeminiUrl(primary.url)
     ) {
       return primary;
@@ -65,10 +65,6 @@ export class BrowserTabController {
 
     if (nonGeminiWebTab && typeof nonGeminiWebTab.id === 'number') {
       return nonGeminiWebTab;
-    }
-
-    if (primary && typeof primary.id === 'number') {
-      return primary;
     }
 
     throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'No controllable browser tab found.');
@@ -249,15 +245,6 @@ export class BrowserTabController {
     enableScreenshots?: boolean;
   }): Promise<ActionExecutionResult> {
     const { tabId, action } = params;
-    const tab = await this.resolveTargetTab(tabId);
-    const beforeUrl = tab.url ?? '';
-
-    if (action.type === 'navigate') {
-      if (!action.url) {
-        throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'Navigate action requires url.');
-      }
-      return this.navigateTab(tab.id!, action.url, action.timeoutMs ?? 15000);
-    }
 
     if (action.type === 'open_tab') {
       if (!action.url) {
@@ -276,7 +263,7 @@ export class BrowserTabController {
         verifiedOutcome: Boolean(newTabId),
         stateChanged: true,
         data: { newTargetTabId: newTabId, title: settledTab.title ?? '' },
-        beforeUrl,
+        beforeUrl: '',
         afterUrl,
         timestamp: Date.now(),
       };
@@ -312,12 +299,22 @@ export class BrowserTabController {
         actionType: 'switch_tab',
         summary: `Switched target tab to #${candidate.id} (${candidate.title || candidate.url})`,
         verifiedOutcome: true,
-        stateChanged: candidate.id !== tab.id,
+        stateChanged: candidate.id !== tabId,
         data: { newTargetTabId: candidate.id, url: candidate.url, title: candidate.title },
-        beforeUrl,
+        beforeUrl: '',
         afterUrl: candidate.url,
         timestamp: Date.now(),
       };
+    }
+
+    const tab = await this.resolveTargetTab(tabId > 0 ? tabId : null);
+    const beforeUrl = tab.url ?? '';
+
+    if (action.type === 'navigate') {
+      if (!action.url) {
+        throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'Navigate action requires url.');
+      }
+      return this.navigateTab(tab.id!, action.url, action.timeoutMs ?? 15000);
     }
 
     if (action.type === 'close_tab') {

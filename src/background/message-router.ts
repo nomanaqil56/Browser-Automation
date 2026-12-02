@@ -886,6 +886,17 @@ export class BackgroundMessageRouter {
   public handlePort(port: chrome.runtime.Port): void {
     if (port.name !== 'codepilot-ai-stream') return;
 
+    try {
+      validateMessageSender('AI_REQUEST', port.sender);
+    } catch {
+      try {
+        port.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      return;
+    }
+
     let activeRequestId: string | null = null;
 
     port.onDisconnect.addListener(() => {
@@ -898,6 +909,11 @@ export class BackgroundMessageRouter {
     port.onMessage.addListener((rawMsg: unknown) => {
       if (!isValidExtensionMessage(rawMsg)) return;
       const msg = rawMsg as ExtensionMessage<AIRequestPayload>;
+      try {
+        validateMessageSender(msg.type, port.sender);
+      } catch {
+        return;
+      }
       if (msg.type === 'AI_CANCEL') {
         const cancelId = (msg.payload as unknown as { requestId?: string })?.requestId;
         if (cancelId) this.aiClient.cancelRequest(cancelId);

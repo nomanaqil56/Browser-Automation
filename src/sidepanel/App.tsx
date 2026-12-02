@@ -158,10 +158,19 @@ export function App() {
                 }}
                 onPullEditorCode={state.readCodeFromPageEditor}
                 onRefreshExecutionOutput={state.refreshExecutionOutput}
-                onGrantSitePermission={async () => {
-                  if (state.pageContext?.url) {
-                    const granted = await requestOriginPermission(state.pageContext.url);
-                    if (granted) await state.refreshPageContext(true);
+                onGrantSitePermission={async (overrideUrl?: string) => {
+                  const targetUrl =
+                    overrideUrl ??
+                    state.agentState?.permissionRequiredUrl ??
+                    state.pageContext?.url;
+                  if (targetUrl) {
+                    const granted = await requestOriginPermission(targetUrl);
+                    if (granted) {
+                      await state.refreshPageContext(true);
+                      if (state.agentState?.permissionRequiredUrl) {
+                        await state.retryAgent();
+                      }
+                    }
                   }
                 }}
                 onTestConnection={async () => {

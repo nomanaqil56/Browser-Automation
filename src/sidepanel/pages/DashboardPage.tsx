@@ -79,7 +79,7 @@ interface DashboardPageProps {
   }) => Promise<void>;
   onPullEditorCode: () => Promise<string | null>;
   onRefreshExecutionOutput: () => Promise<ExecutionOutputResult | null>;
-  onGrantSitePermission: () => Promise<void>;
+  onGrantSitePermission: (overrideUrl?: string) => Promise<void>;
   onTestConnection: () => Promise<void>;
   theme: 'dark' | 'light';
 }
@@ -616,7 +616,7 @@ export function DashboardPage({
       {agentState?.blockerReason && (
         <div
           data-testid="recovery-blocker-panel"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1 text-[11px] text-amber-200"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1.5 text-[11px] text-amber-200"
         >
           <div>
             <span className="font-semibold">Status Note / Recovery: </span>
@@ -626,6 +626,26 @@ export function DashboardPage({
             <div className="text-[10px] text-amber-100/80">
               Latest recovery log: {agentState.recoveryNotes[agentState.recoveryNotes.length - 1]}
             </div>
+          )}
+          {agentState.permissionRequiredUrl && (
+            <button
+              type="button"
+              onClick={() => void onGrantSitePermission(agentState.permissionRequiredUrl)}
+              className="inline-flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-amber-500"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>
+                Grant Access & Retry (
+                {(() => {
+                  try {
+                    return new URL(agentState.permissionRequiredUrl).origin;
+                  } catch {
+                    return agentState.permissionRequiredUrl;
+                  }
+                })()}
+                )
+              </span>
+            </button>
           )}
         </div>
       )}

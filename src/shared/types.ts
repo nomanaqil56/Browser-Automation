@@ -642,6 +642,7 @@ export interface AutonomousSessionState {
   lastSuccessfulAction: ActionExecutionResult | null;
   recoveryNotes: string[];
   blockerReason?: string;
+  permissionRequiredUrl?: string;
   finalSummary?: string;
   finalVerification?: FinalVerificationReport;
   createdAt: number;
