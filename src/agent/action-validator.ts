@@ -1,0 +1,207 @@
+import { isRestrictedBrowserUrl } from '@/background/permissions';
+import { CodePilotError } from '@/shared/errors';
+import type {
+  AgentInstructions,
+  ExtensionSettings,
+  PageObservation,
+  ProposedAction,
+} from '@/shared/types';
+import { isValidHttpUrl, validateProposedAction } from '@/shared/validators';
+
+export interface ActionValidationDecision {
+  valid: true;
+  action: ProposedAction;
+  requiresApproval: boolean;
+  approvalReason?: string;
+}
+
+export function matchesOriginPattern(url: string, pattern: string): boolean {
+  const trimmed = pattern.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*://*/*') return /^https?:\/\//i.test(url);
+
+  if (trimmed.endsWith('/*')) {
+    const prefix = trimmed.slice(0, -1);
+    return url.toLowerCase().startsWith(prefix.toLowerCase());
+  }
+  if (trimmed.endsWith('*')) {
+    const prefix = trimmed.slice(0, -1);
+    return url.toLowerCase().startsWith(prefix.toLowerCase());
+  }
+  return url.toLowerCase().startsWith(trimmed.toLowerCase());
+}
+
+function isOriginBlocked(url: string, blockedPatterns: string[]): boolean {
+  if (isRestrictedBrowserUrl(url)) return true;
+  return blockedPatterns.some((pattern) => matchesOriginPattern(url, pattern));
+}
+
+function isOriginAllowedByInstructions(url: string, allowedPatterns: string[]): boolean {
+  if (allowedPatterns.length === 0) return true;
+  return allowedPatterns.some((pattern) => matchesOriginPattern(url, pattern));
+}
+
+function looksLikeFormOrAuthSubmission(action: ProposedAction): boolean {
+  if (action.type !== 'click' || !action.target) return false;
+  const descriptor = [
+    action.target.accessibleName ?? '',
+    action.target.label ?? '',
+    action.target.text ?? '',
+    action.target.selector ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  return /\b(submit|finish|complete order|checkout|pay|purchase|delete|remove account|send email|post|publish|confirm)\b/i.test(
+    descriptor
+  );
+}
+
+function looksLikeAssessmentSubmit(action: ProposedAction): boolean {
+  if (action.type !== 'click' || !action.target) return false;
+  const descriptor = [
+    action.target.accessibleName ?? '',
+    action.target.label ?? '',
+    action.target.text ?? '',
+    action.target.selector ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  return /\b(submit|finish test|end assessment|submit quiz|submit solution|submit code)\b/i.test(
+    descriptor
+  );
+}
+
+export function validateActionPolicy(params: {
+  rawAction: unknown;
+  fallbackTaskId: string;
+  currentObservation: PageObservation | null;
+  instructions: AgentInstructions;
+  settings: ExtensionSettings;
+}): ActionValidationDecision {
+  const action = validateProposedAction(params.rawAction, params.fallbackTaskId);
+  const { currentObservation, instructions, settings } = params;
+
+  // Never interact with blocked origins (chrome://, accounts.google.com, etc.)
+  if (currentObservation?.url && isOriginBlocked(currentObservation.url, instructions.browserPermissions.blockedOrigins)) {
+    throw new CodePilotError(
+      'AGENT',
+      'ORIGIN_BLOCKED',
+      `Current page origin (${currentObservation.url}) is blocked by safety rules.`
+    );
+  }
+
+  let requiresApproval = action.requiresApproval === true;
+  const reasons: string[] = [];
+
+  if (action.type === 'navigate') {
+    if (!instructions.browserPermissions.allowNavigation) {
+      throw new CodePilotError(
+        'AGENT',
+        'ACTION_REJECTED',
+        'Navigation is disabled in agent.md Browser Permissions.'
+      );
+    }
+    if (!action.url || !isValidHttpUrl(action.url)) {
+      throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Invalid navigation URL proposed.');
+    }
+    if (isOriginBlocked(action.url, instructions.browserPermissions.blockedOrigins)) {
+      throw new CodePilotError(
+        'AGENT',
+        'ORIGIN_BLOCKED',
+        `Target URL "${action.url}" is blocked by agent.md safety rules.`
+      );
+    }
+
+    const sameOriginAsCurrent =
+      currentObservation?.origin &&
+      new URL(action.url).origin === currentObservation.origin;
+    const listedInAgentAllowed = isOriginAllowedByInstructions(
+      action.url,
+      instructions.browserPermissions.allowedOrigins
+    );
+
+    if (
+      settings.agent.requireApprovalForNavigation ||
+      instructions.browserPermissions.requireApprovalActions.includes('navigate') ||
+      (!sameOriginAsCurrent && !listedInAgentAllowed)
+    ) {
+      requiresApproval = true;
+      reasons.push(
+        listedInAgentAllowed
+          ? `Navigation to ${action.url} requires confirmation.`
+          : `Navigation to unconfigured origin (${new URL(action.url).origin}) requires explicit approval.`
+      );
+    }
+  }
+
+  if (action.type === 'insert_code') {
+    if (!instructions.browserPermissions.allowCodeInsertion) {
+      throw new CodePilotError(
+        'AGENT',
+        'ACTION_REJECTED',
+        'Code insertion is disabled in agent.md Browser Permissions.'
+      );
+    }
+    if (currentObservation?.isAssessmentRestricted) {
+      throw new CodePilotError(
+        'AGENT',
+        'ASSESSMENT_RESTRICTED',
+        'Target page appears to be a restricted or proctored assessment; code insertion is blocked.'
+      );
+    }
+    if (
+      settings.agent.requireApprovalForCodeInsertion ||
+      instructions.browserPermissions.requireApprovalActions.includes('insert_code')
+    ) {
+      requiresApproval = true;
+      reasons.push('Inserting AI-generated code into a webpage editor requires user approval.');
+    }
+  }
+
+  if (action.type === 'click') {
+    if (currentObservation?.isAssessmentRestricted && looksLikeAssessmentSubmit(action)) {
+      throw new CodePilotError(
+        'AGENT',
+        'ASSESSMENT_RESTRICTED',
+        'Automatic submission on graded or restricted assessments is prohibited.'
+      );
+    }
+
+    if (
+      currentObservation?.platform === 'guvi' &&
+      looksLikeAssessmentSubmit(action) &&
+      !/\brun\b/i.test(action.target?.text ?? action.target?.accessibleName ?? '')
+    ) {
+      throw new CodePilotError(
+        'AGENT',
+        'ASSESSMENT_RESTRICTED',
+        'GUVI final submission is user-controlled; the agent will not auto-submit answers.'
+      );
+    }
+
+    if (looksLikeFormOrAuthSubmission(action)) {
+      if (!instructions.browserPermissions.allowFormSubmission || settings.agent.requireApprovalForFormSubmit) {
+        requiresApproval = true;
+        reasons.push('Submitting or confirming a consequential page action requires user approval.');
+      }
+    }
+  }
+
+  if (instructions.browserPermissions.requireApprovalActions.includes(action.type)) {
+    requiresApproval = true;
+    if (reasons.length === 0) {
+      reasons.push(`agent.md requires approval before "${action.type}".`);
+    }
+  }
+
+  return {
+    valid: true,
+    action: {
+      ...action,
+      requiresApproval,
+    },
+    requiresApproval,
+    approvalReason: reasons.length > 0 ? reasons.join(' ') : undefined,
+  };
+}

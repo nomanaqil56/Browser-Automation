@@ -1,0 +1,347 @@
+import { isRestrictedBrowserUrl } from '@/background/permissions';
+import { isGeminiUrl } from '@/gemini/gemini-bridge';
+import { CodePilotError } from '@/shared/errors';
+import type {
+  ActionExecutionResult,
+  BrowserTabInfo,
+  ExtensionMessage,
+  InsertCodeResult,
+  MessageResponse,
+  PageObservation,
+  ProposedAction,
+  SupportedLanguage,
+} from '@/shared/types';
+
+export class BrowserTabController {
+  public async listTabs(): Promise<BrowserTabInfo[]> {
+    const tabs = await chrome.tabs.query({});
+    return tabs
+      .filter((t): t is chrome.tabs.Tab & { id: number } => typeof t.id === 'number')
+      .filter((t) => Boolean(t.url && !isRestrictedBrowserUrl(t.url)))
+      .map((t) => ({
+        id: t.id,
+        url: t.url ?? '',
+        title: t.title ?? t.url ?? `Tab ${t.id}`,
+        active: Boolean(t.active),
+        windowId: t.windowId,
+        isGemini: isGeminiUrl(t.url),
+      }));
+  }
+
+  public async resolveTargetTab(explicitTabId?: number | null): Promise<chrome.tabs.Tab> {
+    if (typeof explicitTabId === 'number') {
+      try {
+        const tab = await chrome.tabs.get(explicitTabId);
+        if (tab && typeof tab.id === 'number') {
+          return tab;
+        }
+      } catch (err) {
+        throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'Target tab was closed or is unavailable.', {
+          cause: err,
+        });
+      }
+    }
+
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const primary = activeTabs[0];
+    if (
+      primary &&
+      typeof primary.id === 'number' &&
+      primary.url &&
+      !primary.url.startsWith('chrome-extension://') &&
+      !isGeminiUrl(primary.url)
+    ) {
+      return primary;
+    }
+
+    const allTabs = await chrome.tabs.query({ lastFocusedWindow: true });
+    const nonGeminiWebTab =
+      allTabs.find(
+        (t) => typeof t.id === 'number' && t.url && /^https?:\/\//i.test(t.url) && !isGeminiUrl(t.url)
+      ) ??
+      (await chrome.tabs.query({})).find(
+        (t) => typeof t.id === 'number' && t.url && /^https?:\/\//i.test(t.url) && !isGeminiUrl(t.url)
+      );
+
+    if (nonGeminiWebTab && typeof nonGeminiWebTab.id === 'number') {
+      return nonGeminiWebTab;
+    }
+
+    if (primary && typeof primary.id === 'number') {
+      return primary;
+    }
+
+    throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'No controllable browser tab found.');
+  }
+
+  public async ensureContentScript(tabId: number): Promise<void> {
+    try {
+      const ping = (await chrome.tabs.sendMessage(tabId, { type: 'PING' })) as
+        | MessageResponse
+        | undefined;
+      if (ping?.ok) return;
+    } catch {
+      // Inject content script dynamically if tab origin is permitted
+    }
+
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['content/content-script.js'],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cannot access|permission|missing host/i.test(msg)) {
+        throw new CodePilotError(
+          'BROWSER',
+          'PERMISSION_DENIED',
+          'Site permission is required to inspect or control this domain. Grant site access in Settings or Dashboard.',
+          { details: msg, cause: err }
+        );
+      }
+      throw new CodePilotError(
+        'BROWSER',
+        'CONTENT_SCRIPT_UNAVAILABLE',
+        'Could not attach content script to the target tab. Reload the tab and try again.',
+        { details: msg, cause: err }
+      );
+    }
+  }
+
+  public async sendToTab<T>(tab: chrome.tabs.Tab, message: ExtensionMessage): Promise<T> {
+    if (typeof tab.id !== 'number') {
+      throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'Target tab has no valid ID.');
+    }
+    if (isRestrictedBrowserUrl(tab.url)) {
+      throw new CodePilotError(
+        'BROWSER',
+        'UNSUPPORTED_WEBSITE',
+        'Browser internal pages (chrome://, extensions, Web Store) cannot be automated.'
+      );
+    }
+
+    await this.ensureContentScript(tab.id);
+    const response = (await chrome.tabs.sendMessage(tab.id, message)) as
+      | MessageResponse<T>
+      | undefined;
+    if (!response) {
+      throw new CodePilotError('BROWSER', 'CONTENT_SCRIPT_UNAVAILABLE', 'No response from target tab.');
+    }
+    if (!response.ok) {
+      const err = response.error;
+      throw new CodePilotError(
+        err?.category ?? 'BROWSER',
+        err?.code ?? 'CONTENT_ERROR',
+        err?.message ?? 'Browser tab operation failed.',
+        { details: err?.details, recoverable: err?.recoverable ?? true }
+      );
+    }
+    return response.data as T;
+  }
+
+  public async observePage(tabId: number, maxSummaryChars = 2500): Promise<PageObservation> {
+    const tab = await this.resolveTargetTab(tabId);
+    return this.sendToTab<PageObservation>(tab, {
+      type: 'BROWSER_OBSERVE_PAGE',
+      tabId: tab.id,
+      payload: { tabId: tab.id, maxSummaryChars },
+    });
+  }
+
+  public async waitForNavigation(tabId: number, timeoutMs = 15000): Promise<chrome.tabs.Tab> {
+    const initial = await chrome.tabs.get(tabId);
+    if (initial.status === 'complete') {
+      return initial;
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const onUpdated = (updatedId: number, info: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab) => {
+        if (updatedId !== tabId) return;
+        if (info.status === 'complete' && !settled) {
+          settled = true;
+          chrome.tabs.onUpdated.removeListener(onUpdated);
+          if (timer) clearTimeout(timer);
+          resolve(tab);
+        }
+      };
+
+      chrome.tabs.onUpdated.addListener(onUpdated);
+      timer = setTimeout(async () => {
+        if (settled) return;
+        settled = true;
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        try {
+          const current = await chrome.tabs.get(tabId);
+          resolve(current);
+        } catch (err) {
+          reject(
+            new CodePilotError('BROWSER', 'NAVIGATION_TIMEOUT', 'Timed out waiting for navigation.', {
+              cause: err,
+            })
+          );
+        }
+      }, timeoutMs);
+    });
+  }
+
+  public async navigateTab(tabId: number, url: string, timeoutMs = 15000): Promise<ActionExecutionResult> {
+    const tab = await this.resolveTargetTab(tabId);
+    const beforeUrl = tab.url ?? '';
+
+    const waitPromise = new Promise<chrome.tabs.Tab>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const onUpdated = (updatedId: number, info: chrome.tabs.OnUpdatedInfo, updatedTab: chrome.tabs.Tab) => {
+        if (updatedId !== tab.id) return;
+        if (info.status === 'complete' && !settled) {
+          settled = true;
+          chrome.tabs.onUpdated.removeListener(onUpdated);
+          if (timer) clearTimeout(timer);
+          resolve(updatedTab);
+        }
+      };
+      chrome.tabs.onUpdated.addListener(onUpdated);
+      timer = setTimeout(async () => {
+        if (settled) return;
+        settled = true;
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        const latest = await chrome.tabs.get(tab.id!).catch(() => tab);
+        resolve(latest);
+      }, timeoutMs);
+    });
+
+    await chrome.tabs.update(tab.id!, { url });
+    const updatedTab = await waitPromise;
+    const afterUrl = updatedTab.url ?? url;
+
+    return {
+      ok: true,
+      actionType: 'navigate',
+      summary: `Navigated tab ${tab.id} to ${afterUrl}`,
+      verifiedOutcome: afterUrl.startsWith(new URL(url).origin),
+      stateChanged: afterUrl !== beforeUrl,
+      beforeUrl,
+      afterUrl,
+      timestamp: Date.now(),
+    };
+  }
+
+  public async captureScreenshot(tabId: number): Promise<string | undefined> {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (typeof tab.windowId !== 'number') return undefined;
+      if (!tab.active) {
+        await chrome.tabs.update(tabId, { active: true });
+      }
+      return await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    } catch {
+      return undefined;
+    }
+  }
+
+  public async executeAction(params: {
+    tabId: number;
+    action: ProposedAction;
+    insertCodeViaMainWorld?: (tabId: number, code: string) => Promise<InsertCodeResult | null>;
+    enableScreenshots?: boolean;
+  }): Promise<ActionExecutionResult> {
+    const { tabId, action } = params;
+    const tab = await this.resolveTargetTab(tabId);
+    const beforeUrl = tab.url ?? '';
+
+    if (action.type === 'navigate') {
+      if (!action.url) {
+        throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'Navigate action requires url.');
+      }
+      return this.navigateTab(tab.id!, action.url, action.timeoutMs ?? 15000);
+    }
+
+    if (action.type === 'wait_for_navigation') {
+      const updated = await this.waitForNavigation(tab.id!, action.timeoutMs ?? 12000);
+      const afterUrl = updated.url ?? beforeUrl;
+      return {
+        ok: true,
+        actionType: 'wait_for_navigation',
+        summary: `Navigation settled at ${afterUrl}`,
+        verifiedOutcome: updated.status === 'complete',
+        stateChanged: afterUrl !== beforeUrl,
+        beforeUrl,
+        afterUrl,
+        timestamp: Date.now(),
+      };
+    }
+
+    if (action.type === 'capture_screenshot') {
+      if (!params.enableScreenshots) {
+        return {
+          ok: false,
+          actionType: 'capture_screenshot',
+          summary: 'Screenshot capture is disabled in privacy settings.',
+          verifiedOutcome: false,
+          stateChanged: false,
+          beforeUrl,
+          afterUrl: beforeUrl,
+          timestamp: Date.now(),
+        };
+      }
+      const dataUrl = await this.captureScreenshot(tab.id!);
+      return {
+        ok: Boolean(dataUrl),
+        actionType: 'capture_screenshot',
+        summary: dataUrl ? 'Captured permitted screenshot of active tab.' : 'Could not capture screenshot.',
+        verifiedOutcome: Boolean(dataUrl),
+        stateChanged: false,
+        screenshotDataUrl: dataUrl,
+        beforeUrl,
+        afterUrl: beforeUrl,
+        timestamp: Date.now(),
+      };
+    }
+
+    if (action.type === 'insert_code') {
+      const code = action.code ?? '';
+      const language: SupportedLanguage = action.language ?? 'Python';
+      if (params.insertCodeViaMainWorld) {
+        const mainRes = await params.insertCodeViaMainWorld(tab.id!, code);
+        if (mainRes?.inserted) {
+          return {
+            ok: true,
+            actionType: 'insert_code',
+            summary: mainRes.message,
+            verifiedOutcome: true,
+            stateChanged: true,
+            data: mainRes,
+            beforeUrl,
+            afterUrl: beforeUrl,
+            timestamp: Date.now(),
+          };
+        }
+      }
+
+      const domRes = await this.sendToTab<InsertCodeResult>(tab, {
+        type: 'INSERT_CODE',
+        payload: { code, language, userConfirmed: true },
+      });
+      return {
+        ok: domRes.inserted,
+        actionType: 'insert_code',
+        summary: domRes.message,
+        verifiedOutcome: domRes.inserted,
+        stateChanged: domRes.inserted,
+        data: domRes,
+        beforeUrl,
+        afterUrl: beforeUrl,
+        timestamp: Date.now(),
+      };
+    }
+
+    return this.sendToTab<ActionExecutionResult>(tab, {
+      type: 'BROWSER_EXECUTE_ACTION',
+      tabId: tab.id,
+      payload: { tabId: tab.id, action },
+    });
+  }
+}

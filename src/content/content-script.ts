@@ -1,6 +1,13 @@
 import { AdapterRegistry } from '@/adapters/adapter-registry';
+import { detectGuviWorkflowSafety } from '@/adapters/guvi/guvi-workflow';
+import { buildPageObservation, executeDomAction } from '@/content/browser-controller';
 import { serializeError } from '@/shared/errors';
-import type { ExtensionMessage, MessageResponse, PageContextSnapshot } from '@/shared/types';
+import type {
+  ExtensionMessage,
+  MessageResponse,
+  PageContextSnapshot,
+  ProposedAction,
+} from '@/shared/types';
 import { isValidExtensionMessage, validateInsertCodePayload } from '@/shared/validators';
 import { loadSettings } from '@/storage/settings';
 import { DomChangeObserver } from './dom-observer';
@@ -40,6 +47,7 @@ export function createContentController(targetDoc: Document = document, override
     const flags = await getAdapterFlags();
     const detected = problemDetector.detect(targetDoc, url, flags);
     const adapter = detected.adapter;
+    const safety = detectGuviWorkflowSafety(targetDoc, url);
 
     return {
       url,
@@ -51,6 +59,8 @@ export function createContentController(targetDoc: Document = document, override
       detectedLanguage: languageDetector.detect(adapter, targetDoc),
       editor: editorDetector.detect(adapter, targetDoc),
       executionOutput: adapter ? adapter.getExecutionOutput(targetDoc) : null,
+      isAssessmentRestricted: safety.isRestricted,
+      assessmentIndicators: safety.indicators,
       lastUpdatedAt: Date.now(),
       signature: detected.signature,
     };
@@ -69,6 +79,8 @@ export function createContentController(targetDoc: Document = document, override
       detectedLanguage: snapshot.detectedLanguage,
       editor: snapshot.editor,
       executionOutput: snapshot.executionOutput,
+      isAssessmentRestricted: snapshot.isAssessmentRestricted,
+      assessmentIndicators: snapshot.assessmentIndicators,
       lastUpdatedAt: snapshot.lastUpdatedAt,
       error: snapshot.error,
     };
@@ -145,6 +157,18 @@ export function createContentController(targetDoc: Document = document, override
 
         case 'INSERT_CODE': {
           const payload = validateInsertCodePayload(msg.payload);
+          const safety = detectGuviWorkflowSafety(targetDoc, getUrl());
+          if (safety.isRestricted) {
+            return {
+              ok: false,
+              error: {
+                category: 'AGENT',
+                code: 'ASSESSMENT_RESTRICTED',
+                message: 'Direct code insertion is blocked on restricted or proctored assessment pages.',
+                recoverable: false,
+              },
+            };
+          }
           const result = editorDetector.insertCode(adapter, targetDoc, payload.code);
           return { ok: result.inserted, data: result };
         }
@@ -154,6 +178,43 @@ export function createContentController(targetDoc: Document = document, override
             ok: true,
             data: adapter ? adapter.getExecutionOutput(targetDoc) : null,
           };
+
+        case 'BROWSER_OBSERVE_PAGE': {
+          const payload = (msg.payload ?? {}) as { tabId?: number; maxSummaryChars?: number };
+          const observation = buildPageObservation({
+            doc: targetDoc,
+            url: getUrl(),
+            tabId: payload.tabId ?? msg.tabId ?? 0,
+            adapter,
+            editorDetector,
+            maxSummaryChars: payload.maxSummaryChars,
+          });
+          return { ok: true, data: observation };
+        }
+
+        case 'BROWSER_EXECUTE_ACTION': {
+          const payload = (msg.payload ?? {}) as { tabId?: number; action?: ProposedAction };
+          if (!payload.action) {
+            return {
+              ok: false,
+              error: {
+                category: 'VALIDATION',
+                code: 'INVALID_PAYLOAD',
+                message: 'Missing action payload for BROWSER_EXECUTE_ACTION.',
+                recoverable: true,
+              },
+            };
+          }
+          const result = await executeDomAction({
+            doc: targetDoc,
+            url: getUrl(),
+            tabId: payload.tabId ?? msg.tabId ?? 0,
+            action: payload.action,
+            adapter,
+            editorDetector,
+          });
+          return { ok: result.ok, data: result };
+        }
 
         default:
           return {

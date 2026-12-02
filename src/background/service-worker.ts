@@ -15,18 +15,29 @@ async function configureSidePanelBehavior(): Promise<void> {
 
 chrome.runtime.onInstalled.addListener(() => {
   void configureSidePanelBehavior();
+  void router.reconcileOnStartup();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void configureSidePanelBehavior();
+  void router.reconcileOnStartup();
 });
 
 void configureSidePanelBehavior();
+void router.reconcileOnStartup();
 
 if (chrome.action?.onClicked) {
   chrome.action.onClicked.addListener((tab) => {
     if (typeof tab.windowId === 'number' && chrome.sidePanel?.open) {
       void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
+    }
+  });
+}
+
+if (chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === 'browser-automation-keepalive') {
+      void router.reconcileOnStartup();
     }
   });
 }

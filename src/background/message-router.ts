@@ -1,125 +1,103 @@
+import { parseAgentMarkdown } from '@/agent/agent-md-parser';
+import { AutonomousExecutionEngine } from '@/agent/execution-engine';
 import { AIClient } from '@/ai/ai-client';
-import { buildChatMessages } from '@/ai/prompts/coding-prompts';
+import {
+  buildChatMessages,
+  buildDebugMessages,
+  buildExplanationMessages,
+  buildSolutionMessages,
+} from '@/ai/prompts/coding-prompts';
+import {
+  parseDebugResponse,
+  parseExplanationResponse,
+  parseSolutionResponse,
+} from '@/ai/response-parser';
+import { BrowserTabController } from '@/browser/tab-controller';
 import { debugCode } from '@/coding/code-debugger';
 import { explainCode } from '@/coding/code-explainer';
 import { generateSolution } from '@/coding/solution-generator';
-import { STORAGE_KEYS } from '@/shared/constants';
+import { GeminiWebBridge } from '@/gemini/gemini-bridge';
+import { GEMINI_APP_URL, STORAGE_KEYS } from '@/shared/constants';
 import { CodePilotError, serializeError } from '@/shared/errors';
 import type {
   AIRequestPayload,
+  AutonomousSessionState,
   ConnectionStatusInfo,
   EditorDetectionResult,
   ExtensionMessage,
+  GeminiTabStatus,
   InsertCodeResult,
   MessageResponse,
   PageContextSnapshot,
+  ProposedAction,
 } from '@/shared/types';
 import { isValidExtensionMessage, validateInsertCodePayload } from '@/shared/validators';
+import { loadAgentMarkdown, saveAgentMarkdown } from '@/storage/agent-storage';
 import { loadPageContext, savePageContext } from '@/storage/session-manager';
 import { loadSettings } from '@/storage/settings';
 import { isRestrictedBrowserUrl } from './permissions';
 
+function mapGeminiStatusToConnection(g: GeminiTabStatus): ConnectionStatusInfo {
+  const mappedState: ConnectionStatusInfo['state'] =
+    g.state === 'connected' || g.state === 'generating'
+      ? 'connected'
+      : g.state === 'unauthenticated' || g.state === 'blocked_captcha'
+        ? 'auth_failed'
+        : g.state === 'tab_not_found'
+          ? 'disconnected'
+          : g.state === 'connecting'
+            ? 'connecting'
+            : 'request_failed';
+
+  return {
+    state: mappedState,
+    mode: 'gemini_web',
+    endpoint: g.url || GEMINI_APP_URL,
+    model: 'Gemini Web Session',
+    availableModels: [],
+    lastCheckedAt: g.lastCheckedAt,
+    errorMessage: g.errorMessage,
+    geminiStatus: g,
+  };
+}
+
 export class BackgroundMessageRouter {
   private readonly aiClient = new AIClient();
+  public readonly geminiBridge = new GeminiWebBridge();
+  public readonly tabController = new BrowserTabController();
+  public readonly executionEngine: AutonomousExecutionEngine;
+
+  constructor() {
+    this.executionEngine = new AutonomousExecutionEngine({
+      geminiBridge: this.geminiBridge,
+      tabController: this.tabController,
+      aiClient: this.aiClient,
+      insertCodeViaMainWorld: (tabId, code) => this.insertCodeInMainWorld(tabId, code),
+      onStateChange: (state) => {
+        void chrome.runtime
+          .sendMessage({
+            type: 'AGENT_STATE_CHANGED',
+            payload: state,
+          })
+          .catch(() => undefined);
+      },
+    });
+  }
+
+  public async reconcileOnStartup(): Promise<AutonomousSessionState | null> {
+    return this.executionEngine.hydrateOrReconcile();
+  }
 
   private async resolveTargetTab(explicitTabId?: number): Promise<chrome.tabs.Tab> {
-    if (typeof explicitTabId === 'number') {
-      try {
-        return await chrome.tabs.get(explicitTabId);
-      } catch (err) {
-        throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'Target tab was closed or is unavailable.', {
-          cause: err,
-        });
-      }
-    }
-
-    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const primary = activeTabs[0];
-    if (primary && typeof primary.id === 'number' && !primary.url?.startsWith('chrome-extension://')) {
-      return primary;
-    }
-
-    // If the extension UI itself is focused as a tab (e.g., Playwright or pinned tab), pick the active/recent webpage tab
-    const windowTabs = await chrome.tabs.query({ lastFocusedWindow: true });
-    const webpageTab =
-      windowTabs.find((t) => typeof t.id === 'number' && t.url && /^https?:\/\//i.test(t.url)) ??
-      (await chrome.tabs.query({ active: true })).find(
-        (t) => typeof t.id === 'number' && t.url && !t.url.startsWith('chrome-extension://')
-      );
-
-    if (webpageTab && typeof webpageTab.id === 'number') {
-      return webpageTab;
-    }
-
-    if (!primary || typeof primary.id !== 'number') {
-      throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'No active browser tab found.');
-    }
-    return primary;
+    return this.tabController.resolveTargetTab(explicitTabId);
   }
 
   private async ensureContentScript(tabId: number): Promise<void> {
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: 'PING' });
-      return;
-    } catch {
-      // Content script missing; inject dynamically if permitted
-    }
-
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['content/content-script.js'],
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/cannot access|permission|missing host/i.test(msg)) {
-        throw new CodePilotError(
-          'BROWSER',
-          'PERMISSION_DENIED',
-          'Site permission is required to inspect this page. Grant site access or open a supported website like GUVI CodeKata.',
-          { details: msg, cause: err }
-        );
-      }
-      throw new CodePilotError(
-        'BROWSER',
-        'CONTENT_SCRIPT_UNAVAILABLE',
-        'Could not attach content script to the active tab. Reload the tab and try again.',
-        { details: msg, cause: err }
-      );
-    }
+    return this.tabController.ensureContentScript(tabId);
   }
 
   private async sendToTabContent<T>(tab: chrome.tabs.Tab, message: ExtensionMessage): Promise<T> {
-    if (typeof tab.id !== 'number') {
-      throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'Active tab has no valid tab ID.');
-    }
-    if (isRestrictedBrowserUrl(tab.url)) {
-      throw new CodePilotError(
-        'BROWSER',
-        'UNSUPPORTED_WEBSITE',
-        'Browser internal pages (chrome://, extensions, Web Store) cannot be inspected.'
-      );
-    }
-
-    await this.ensureContentScript(tab.id);
-    const response = (await chrome.tabs.sendMessage(tab.id, message)) as MessageResponse<T> | undefined;
-    if (!response) {
-      throw new CodePilotError(
-        'BROWSER',
-        'CONTENT_SCRIPT_UNAVAILABLE',
-        'No response received from the active webpage.'
-      );
-    }
-    if (!response.ok) {
-      const err = response.error;
-      throw new CodePilotError(
-        err?.category ?? 'BROWSER',
-        err?.code ?? 'CONTENT_ERROR',
-        err?.message ?? 'Content script operation failed.',
-        { details: err?.details }
-      );
-    }
-    return response.data as T;
+    return this.tabController.sendToTab<T>(tab, message);
   }
 
   private async readEditorCodeFromMainWorld(tabId: number): Promise<string | null> {
@@ -255,11 +233,121 @@ export class BackgroundMessageRouter {
     }
   }
 
+  private async executeViaGeminiWeb(payload: AIRequestPayload): Promise<Record<string, unknown>> {
+    const settings = await loadSettings();
+    const timeoutMs = settings.ai.geminiWeb.responseTimeoutMs;
+    const preferredTabId = settings.ai.geminiWeb.preferredTabId;
+
+    switch (payload.task) {
+      case 'solve': {
+        if (!payload.problem) {
+          throw new CodePilotError(
+            'PROBLEM',
+            'PROBLEM_INCOMPLETE',
+            'Read or enter a coding problem before generating a solution.'
+          );
+        }
+        const messages = buildSolutionMessages(payload.problem, payload.language, payload.prompt);
+        const prompt = messages.map((m) => m.content).join('\n\n');
+        const completion = await this.geminiBridge.sendPrompt({
+          prompt,
+          preferredTabId,
+          timeoutMs,
+        });
+        const solution = parseSolutionResponse(completion.text, payload.language);
+        return {
+          task: 'solve',
+          fullText: completion.text,
+          solution,
+          model: 'Gemini Web Session',
+        };
+      }
+
+      case 'explain': {
+        if (!payload.code?.trim()) {
+          throw new CodePilotError('VALIDATION', 'EMPTY_CODE', 'Provide code before asking for an explanation.');
+        }
+        const messages = buildExplanationMessages({
+          code: payload.code,
+          language: payload.language,
+          problem: payload.problem,
+          includeEdgeCases: settings.general.includeEdgeCasesInExplanation,
+        });
+        const prompt = messages.map((m) => m.content).join('\n\n');
+        const completion = await this.geminiBridge.sendPrompt({
+          prompt,
+          preferredTabId,
+          timeoutMs,
+        });
+        const explanation = parseExplanationResponse(completion.text);
+        return {
+          task: 'explain',
+          fullText: completion.text,
+          explanation,
+          model: 'Gemini Web Session',
+        };
+      }
+
+      case 'debug': {
+        if (!payload.code?.trim()) {
+          throw new CodePilotError('VALIDATION', 'EMPTY_CODE', 'Provide code before running debugging analysis.');
+        }
+        const messages = buildDebugMessages({
+          code: payload.code,
+          language: payload.language,
+          problem: payload.problem,
+          compilerOutput: payload.compilerOutput,
+          runtimeErrors: payload.runtimeErrors,
+          expectedOutput: payload.expectedOutput,
+          actualOutput: payload.actualOutput,
+        });
+        const prompt = messages.map((m) => m.content).join('\n\n');
+        const completion = await this.geminiBridge.sendPrompt({
+          prompt,
+          preferredTabId,
+          timeoutMs,
+        });
+        const debug = parseDebugResponse(completion.text);
+        return {
+          task: 'debug',
+          fullText: completion.text,
+          debug,
+          model: 'Gemini Web Session',
+        };
+      }
+
+      case 'chat': {
+        const messages = buildChatMessages({
+          userPrompt: payload.prompt ?? '',
+          language: payload.language,
+          problem: payload.problem,
+          workspaceCode: payload.code,
+          history: payload.history,
+        });
+        const prompt = messages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
+        const completion = await this.geminiBridge.sendPrompt({
+          prompt,
+          preferredTabId,
+          timeoutMs,
+        });
+        return {
+          task: 'chat',
+          fullText: completion.text,
+          model: 'Gemini Web Session',
+        };
+      }
+    }
+  }
+
   public async executeAIRequest(
     payload: AIRequestPayload,
     onDelta?: (delta: string, accumulated: string) => void
   ): Promise<Record<string, unknown>> {
     const settings = await loadSettings();
+    if (settings.ai.mode === 'gemini_web') {
+      return this.executeViaGeminiWeb(payload);
+    }
+
     const useStream = payload.stream ?? settings.general.streamResponses;
 
     switch (payload.task) {
@@ -543,6 +631,12 @@ export class BackgroundMessageRouter {
 
         case 'AI_TEST_CONNECTION': {
           const settings = await loadSettings();
+          if (settings.ai.mode === 'gemini_web') {
+            const gStatus = await this.geminiBridge.checkStatus(settings.ai.geminiWeb.preferredTabId);
+            const conn = mapGeminiStatusToConnection(gStatus);
+            await this.persistConnectionStatus(conn);
+            return { ok: true, data: conn };
+          }
           const status = await this.aiClient.testConnection(settings.ai);
           await this.persistConnectionStatus(status);
           return { ok: true, data: status };
@@ -550,6 +644,12 @@ export class BackgroundMessageRouter {
 
         case 'AI_LIST_MODELS': {
           const settings = await loadSettings();
+          if (settings.ai.mode === 'gemini_web') {
+            return {
+              ok: true,
+              data: [{ id: 'Gemini Web Session', ownedBy: 'google-browser-session' }],
+            };
+          }
           const models = await this.aiClient.listModels(settings.ai);
           return { ok: true, data: models };
         }
@@ -557,10 +657,19 @@ export class BackgroundMessageRouter {
         case 'CONNECTION_STATUS': {
           const store = chrome.storage.session ?? chrome.storage.local;
           const stored = await store.get(STORAGE_KEYS.CONNECTION_STATUS);
-          if (stored[STORAGE_KEYS.CONNECTION_STATUS]) {
-            return { ok: true, data: stored[STORAGE_KEYS.CONNECTION_STATUS] };
-          }
           const settings = await loadSettings();
+          if (stored[STORAGE_KEYS.CONNECTION_STATUS]) {
+            const existing = stored[STORAGE_KEYS.CONNECTION_STATUS] as ConnectionStatusInfo;
+            if (existing.mode === settings.ai.mode) {
+              return { ok: true, data: existing };
+            }
+          }
+          if (settings.ai.mode === 'gemini_web') {
+            const gStatus = await this.geminiBridge.checkStatus(settings.ai.geminiWeb.preferredTabId);
+            const conn = mapGeminiStatusToConnection(gStatus);
+            await this.persistConnectionStatus(conn);
+            return { ok: true, data: conn };
+          }
           const endpoint =
             settings.ai.mode === 'cloud' ? settings.ai.cloud.endpoint : settings.ai.local.endpoint;
           const model =
@@ -583,9 +692,176 @@ export class BackgroundMessageRouter {
         }
 
         case 'AI_CANCEL': {
+          const settings = await loadSettings();
+          if (settings.ai.mode === 'gemini_web') {
+            const cancelled = await this.geminiBridge.cancelPrompt(settings.ai.geminiWeb.preferredTabId);
+            return { ok: true, data: { cancelled } };
+          }
           const requestId = (msg.payload as { requestId?: string } | undefined)?.requestId;
           const cancelled = requestId ? this.aiClient.cancelRequest(requestId) : false;
           return { ok: true, data: { cancelled } };
+        }
+
+        // === GEMINI WEB SESSION ROUTES ===
+        case 'GEMINI_CHECK_STATUS': {
+          const settings = await loadSettings();
+          const preferred =
+            (msg.payload as { tabId?: number } | undefined)?.tabId ??
+            settings.ai.geminiWeb.preferredTabId;
+          const status = await this.geminiBridge.checkStatus(preferred);
+          if (settings.ai.mode === 'gemini_web') {
+            await this.persistConnectionStatus(mapGeminiStatusToConnection(status));
+          }
+          return { ok: true, data: status };
+        }
+
+        case 'GEMINI_OPEN_TAB': {
+          const settings = await loadSettings();
+          const tab = await this.geminiBridge.openOrFocusGeminiTab(
+            settings.ai.geminiWeb.preferredTabId
+          );
+          return { ok: true, data: { tabId: tab.id ?? null, url: tab.url ?? GEMINI_APP_URL } };
+        }
+
+        case 'GEMINI_FIND_TABS': {
+          const tabs = await this.geminiBridge.listGeminiTabs();
+          return { ok: true, data: tabs };
+        }
+
+        case 'GEMINI_SEND_PROMPT': {
+          const settings = await loadSettings();
+          const payload = (msg.payload ?? {}) as {
+            prompt?: string;
+            preferredTabId?: number | null;
+            startNewChat?: boolean;
+            timeoutMs?: number;
+          };
+          if (!payload.prompt?.trim()) {
+            throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'Prompt text is required.');
+          }
+          const result = await this.geminiBridge.sendPrompt({
+            prompt: payload.prompt,
+            preferredTabId: payload.preferredTabId ?? settings.ai.geminiWeb.preferredTabId,
+            startNewChat: payload.startNewChat,
+            timeoutMs: payload.timeoutMs ?? settings.ai.geminiWeb.responseTimeoutMs,
+          });
+          return { ok: true, data: result };
+        }
+
+        case 'GEMINI_CANCEL_PROMPT': {
+          const settings = await loadSettings();
+          const cancelled = await this.geminiBridge.cancelPrompt(
+            settings.ai.geminiWeb.preferredTabId
+          );
+          return { ok: true, data: { cancelled } };
+        }
+
+        case 'GEMINI_NEW_CHAT': {
+          const settings = await loadSettings();
+          const started = await this.geminiBridge.startNewChat(
+            settings.ai.geminiWeb.preferredTabId
+          );
+          return { ok: true, data: { started } };
+        }
+
+        // === BROWSER CONTROLLER ROUTES ===
+        case 'BROWSER_LIST_TABS': {
+          const tabs = await this.tabController.listTabs();
+          return { ok: true, data: tabs };
+        }
+
+        case 'BROWSER_OBSERVE_PAGE': {
+          const tab = await this.resolveTargetTab(msg.tabId);
+          const obs = await this.tabController.observePage(tab.id!);
+          return { ok: true, data: obs };
+        }
+
+        case 'BROWSER_EXECUTE_ACTION': {
+          const payload = (msg.payload ?? {}) as { action?: ProposedAction; tabId?: number };
+          if (!payload.action) {
+            throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'Action payload required.');
+          }
+          const settings = await loadSettings();
+          const tab = await this.resolveTargetTab(payload.tabId ?? msg.tabId);
+          const result = await this.tabController.executeAction({
+            tabId: tab.id!,
+            action: payload.action,
+            insertCodeViaMainWorld: (tid, code) => this.insertCodeInMainWorld(tid, code),
+            enableScreenshots: settings.agent.enableScreenshots,
+          });
+          return { ok: true, data: result };
+        }
+
+        // === AUTONOMOUS AGENT ORCHESTRATOR ROUTES ===
+        case 'AGENT_GET_STATE': {
+          const state = await this.executionEngine.hydrateOrReconcile();
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_START_TASK': {
+          const payload = (msg.payload ?? {}) as {
+            objective?: string;
+            targetTabId?: number | null;
+            geminiTabId?: number | null;
+            startUrl?: string;
+          };
+          const state = await this.executionEngine.startTask({
+            objective: payload.objective ?? '',
+            targetTabId: payload.targetTabId ?? msg.tabId ?? null,
+            geminiTabId: payload.geminiTabId ?? null,
+            startUrl: payload.startUrl,
+          });
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_PAUSE': {
+          const state = await this.executionEngine.pause();
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_RESUME': {
+          const state = await this.executionEngine.resume();
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_RETRY': {
+          const state = await this.executionEngine.retryCurrentTask();
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_STOP': {
+          const reason = (msg.payload as { reason?: string } | undefined)?.reason;
+          const state = await this.executionEngine.emergencyStop(reason);
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_CLEAR_SESSION': {
+          await this.executionEngine.clearSession();
+          return { ok: true, data: null };
+        }
+
+        case 'AGENT_RESOLVE_APPROVAL': {
+          const approved = Boolean((msg.payload as { approved?: boolean } | undefined)?.approved);
+          const state = await this.executionEngine.resolveApproval(approved);
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_RESOLVE_CONTEXT_PREVIEW': {
+          const approved = Boolean((msg.payload as { approved?: boolean } | undefined)?.approved);
+          const state = await this.executionEngine.resolveContextPreview(approved);
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_GET_AGENT_MD': {
+          const markdown = await loadAgentMarkdown();
+          const parsed = parseAgentMarkdown(markdown);
+          return { ok: true, data: { markdown, parsed } };
+        }
+
+        case 'AGENT_UPDATE_AGENT_MD': {
+          const markdown = (msg.payload as { markdown?: string } | undefined)?.markdown ?? '';
+          const saved = await saveAgentMarkdown(markdown);
+          return { ok: true, data: saved };
         }
 
         default:
