@@ -1,32 +1,42 @@
 # Browser-Automation — Project Progress Tracker
 
 **Repository:** `https://github.com/nomanaqil56/Browser-Automation`  
-**Branch:** `main`  
+**Active Branch:** `main`  
 **Latest Verified Code Commit:** `92811e9`
 
 ---
 
-## Development Phase Status
+## Phase Status Overview
 
-| Phase | Scope | Status | Verified Highlights |
+| Phase | Title | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | Environment Inspection & MV3 Foundation (`ff974a1`) | **VERIFIED** | Manifest V3 extension setup, Vite 8 + React 19 + TypeScript + Tailwind v4 + locally bundled Monaco Editor workspace, GUVI CodeKata extraction, Ace/Monaco/CodeMirror/Textarea adapters, Local/Cloud AI providers. |
-| **Phase 2–3** | `agent.md` System & Gemini Web Bridge (`792fd1a`) | **VERIFIED** | `agent.md` template/parser, shared autonomous contracts & validators, zero-cookie `gemini-content.ts` DOM bridge with `MutationObserver` stabilization & auth checks, Gemini prompt/JSON parsers, agent storage. |
-| **Phase 4–6** | Controller, Planner & Execution Engine (`c4b948d`) | **VERIFIED** | Semantic DOM browser controller, background tab coordinator, dependency planner, origin/action validator, loop/limit guardrails, recovery engine, GUVI practice vs. graded safety workflow, persistent `AutonomousExecutionEngine`. |
-| **Phase 7–8** | Autonomous UI, Progress Stages & Initial E2E (`2bd2eaa`, `bb73d67`) | **VERIFIED** | Side Panel Agent Dashboard, `agent.md` editor/uploader, approval & privacy preview gates, 4-stage execution progress UI, Playwright Chromium MV3 E2E suite, documentation baseline. |
-| **Phase 9** | Security Hardening, Checkpoints & Replanning (`92811e9`) | **VERIFIED** | `validateMessageSender`, prompt/log sanitization & token redaction (`src/shared/security.ts`), `agent.md` conflict detection, pre/post `ExecutionCheckpoint` & restart diffing, `press_key` action, dynamic `replan` (`replaceRemainingTasks`), Pause/Resume cancellation cleanup. |
-| **Phase 10** | Final Testing, Validation & Release Docs | **VERIFIED** | Full pipeline green after `92811e9` and docs synchronized: `typecheck` (0 errors), `lint` (0 errors), `vitest` (16 files / 52 tests passed), `build` + `verify:dist`, Playwright E2E (3 Chromium tests passed). |
+| **Phase 1** | Project Foundation & Architecture | VERIFIED | Renamed product identity to **Browser-Automation**; modularized `agent/`, `gemini/`, `browser/`, `adapters/`, `editor/`, `ai/`, `storage/`, and `sidepanel/` while preserving all coding companion features. |
+| **Phase 2** | Gemini Browser Session Integration | VERIFIED | Built `src/content/gemini-content.ts` & `src/gemini/*` with honest auth/CAPTCHA/rate-limit/UI-change detection, `MutationObserver` generation wait, and zero credential/cookie access. |
+| **Phase 3** | `agent.md` Instruction Engine | VERIFIED | Created root `agent.md`, `src/agent/agent-md-parser.ts` (including conflict detection and immutable safety invariants), and `AgentMdPage.tsx`. |
+| **Phase 4** | Task Planner & Orchestrator | VERIFIED | Built `src/agent/planner.ts` (DAG validation, dependency ordering, priority selection, dynamic `replan` task replacement) and `src/agent/action-validator.ts`. |
+| **Phase 5** | General-Purpose Browser Controller | VERIFIED | Built semantic element resolution + `navigate`, `click`, `type`, `press_key`, `scroll`, `select_option`, `wait_for_element`, `wait_for_navigation`, `read_page`, `insert_code`, `read_editor`, `read_output`, and `capture_screenshot` plus GUVI workflow safety (`guvi-workflow.ts`). |
+| **Phase 6** | Continuous Observe-Think-Act-Verify Loop | VERIFIED | Built `AutonomousExecutionEngine` with `SafetyGuardrails` (loop/oscillation detection, action/AI/duration limits), `RecoveryEngine`, approval & context-preview gates, pause/resume, retry, and emergency stop. |
+| **Phase 7** | Persistence & Recovery | VERIFIED | Built `src/storage/agent-storage.ts` and `ExecutionCheckpoint` tracking in `execution-engine.ts` with `chrome.alarms` keepalive and MV3 startup reconciliation (`paused_ambiguous`). |
+| **Phase 8** | Agent Dashboard & User Experience | VERIFIED | Upgraded Side Panel `Header`, `DashboardPage` (4-stage real progress, Gemini verification, target tab selector, controls, execution plan, live activity feed), `AgentMdPage`, `HistoryPage`, and `SettingsPage`. |
+| **Phase 9** | Security, Privacy & Reliability | VERIFIED | Added `src/shared/security.ts` (sender authorization, prompt-injection tag sanitization, secret redaction), `docs/SECURITY.md`, and `docs/KNOWN_LIMITATIONS.md`. |
+| **Phase 10** | Testing & Validation | VERIFIED | Full verification pipeline passed after `92811e9` (`typecheck`, `lint`, `vitest` 16 files / 52 tests, `build`, `verify:dist`, and Playwright Chromium MV3 E2E 3/3) and release documentation committed on `main`. |
 
 ---
 
-## Latest Verification Run Summary (`92811e9`)
+## Key Files Created / Updated
 
-- `npm run typecheck` (`tsc --noEmit`): **Passed (0 errors)**
-- `npm run lint` (`eslint .`): **Passed (0 errors)**
-- `npm run test` (`vitest run`): **Passed — 16 test files / 52 tests**
-- `npm run build` (`node scripts/build-extension.mjs`): **Passed**
-- `npm run verify:dist` (`node scripts/verify-dist.mjs`): **Passed**
-- `npm run test:e2e` (`playwright test`): **Passed — 3 Chromium MV3 E2E tests**
-  - Test 1: Autonomous workflow via Gemini Web DOM + Target Web App (planning, `ELEMENT_NOT_FOUND` recovery, approval gate, DOM verification, Pause → Resume, reload persistence, history)
-  - Test 2: Preserved GUVI CodeKata extraction (`odd-or-even-sum`, `palindrome-check`), honest `No Open Gemini Tab` reporting, Local AI HTTP server mode, Monaco Workspace, Ace insertion, debugging
-  - Test 3: Live unauthenticated `https://gemini.google.com/app` (`Gemini Sign-In Required`) + Emergency Stop interruption
+- **Core Agent & Gemini:** `agent.md`, `src/agent/{agent-md-parser,planner,action-validator,safety-guardrails,recovery-engine,execution-engine}.ts`, `src/gemini/{gemini-bridge,gemini-prompts,gemini-response-parser}.ts`, `src/content/gemini-content.ts`
+- **Browser & GUVI Automation:** `src/browser/tab-controller.ts`, `src/content/{browser-controller,content-script}.ts`, `src/adapters/guvi/guvi-workflow.ts`
+- **Security & Storage:** `src/shared/{types,constants,errors,validators,security}.ts`, `src/storage/{agent-storage,settings,history}.ts`, `src/background/{service-worker,message-router}.ts`
+- **Side Panel & Build:** `src/sidepanel/{App,components/Header,hooks/useExtensionState,pages/*}.tsx`, `public/manifest.json`, `scripts/{build-extension,verify-dist}.mjs`
+- **Tests:** `tests/unit/{agent-md-parser,planner,action-validator-guardrails,browser-controller,security}.test.ts`, `tests/integration/{gemini-content,execution-engine,sidepanel-ui,message-routing}.test.*`, `tests/e2e/extension.spec.ts`
+- **Docs:** `README.md`, `docs/{ARCHITECTURE,AI_CONFIGURATION,GUVI_INTEGRATION,DEVELOPMENT,TESTING,SECURITY,KNOWN_LIMITATIONS,CHANGELOG,PROJECT_PROGRESS,DEVELOPMENT_REPORT}.md`
+
+---
+
+## Latest Test Results & Known Limitations
+
+- **Latest Verified Baseline (`92811e9`):** `typecheck` passed (`0` errors), `lint` passed (`0` errors), `vitest` passed (`16` files / `52` tests), `build` & `verify:dist` passed, Playwright Chromium MV3 E2E passed (`3/3`, including `Pause -> Resume`, live GUVI CodeKata, and live signed-out Gemini detection + Emergency Stop).
+- **Known Limitations:** See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) (Gemini DOM dependency, cloud transmission notice, MV3 service worker sleep boundaries, optional host permissions for non-default sites, and E2E simulation of authenticated Gemini DOM).
+- **Release Status:** Complete — verified end-to-end and committed on `main`.
+

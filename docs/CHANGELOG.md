@@ -1,16 +1,18 @@
-# Browser-Automation — Changelog
+# Changelog
 
-## Release 2.0.0+ — Security Hardening, Checkpoints & Dynamic Replanning (`92811e9`)
-- **Security Controls (`src/shared/security.ts`, `src/background/message-router.ts`):** Added `validateMessageSender` enforcing runtime extension identity, allowing top-level extension UI pages (`chrome-extension://<id>/...`), and restricting webpage content-script tabs to `PING` and `PROBLEM_DETECTED`.
-- **Prompt & Log Sanitization (`src/gemini/gemini-prompts.ts`, `src/storage/agent-storage.ts`):** Added `sanitizeUntrustedText` and `redactSensitiveText` across untrusted page observations and persisted diagnostic logs.
-- **Checkpoints, `press_key` & Dynamic `replan` (`src/agent/execution-engine.ts`, `src/agent/planner.ts`, `src/content/browser-controller.ts`):** Added pre/post-action `ExecutionCheckpoint` tracking, `lastSuccessfulResponseAt`, restart observation diff reconciliation, keyboard `press_key` action with GUVI restriction guardrails, and `replaceRemainingTasks()` dynamic replanning.
-- **`agent.md` Conflicts & UI Surfacing (`src/agent/agent-md-parser.ts`, `src/sidepanel/pages/{AgentMdPage,DashboardPage}.tsx`):** Detected contradictory `agent.md` rules (`conflicts[]`) and displayed conflict notices, checkpoint count, and last Gemini response timestamp in the Side Panel.
-- **Verification Expansion (`tests/`):** Added `tests/unit/security.test.ts`, expanded unit/integration specs (16 Vitest files / 52 tests passing), and added `Pause -> Resume` verification in Playwright E2E (`3` Chromium E2E tests passing).
+## [2.0.0] — 2026-12-02
 
-## Baseline Autonomous Agent Commits (on `main`)
-- **`bb73d67`** — `chore: add 4-stage execution progress UI and align remaining branding`: Added 4-stage execution progress visualization and aligned Browser-Automation branding.
-- **`2bd2eaa`** — `feat: upgrade side panel autonomous agent UI, tests, and documentation`: Upgraded Side Panel with Agent Dashboard, `agent.md` page, approval/preview gates, Gemini connection indicator, Playwright Chromium MV3 E2E suite, and updated documentation.
-- **`c4b948d`** — `feat: implement browser controller, GUVI safety workflow, planner, and autonomous execution engine`: Added semantic DOM controller, `tab-controller.ts`, dependency planner, action validator, safety guardrails, recovery engine, GUVI practice/graded workflow safety checks, and `AutonomousExecutionEngine`.
-- **`792fd1a`** — `feat: add agent.md instruction system, shared agent contracts, and Gemini web session bridge`: Added `agent.md` parser/template, autonomous contracts/validators, `gemini-content.ts`, Gemini prompt/response parsers, and agent storage.
-- **`ff974a1`** — `feat: implement CodePilot AI Chrome Extension MV3 coding companion`: Established initial Vite 8 + React 19 + MV3 extension, Monaco Workspace, Ace/CodeMirror/Monaco/Textarea adapters, GUVI CodeKata extraction, and Local/Cloud OpenAI-compatible AI engine.
-- **`ee8fc55`** — `Initial commit`.
+### Added
+- **Gemini Browser-Session Reasoning (`src/content/gemini-content.ts`, `src/gemini/`):** Free logged-in `gemini.google.com` interface integration without API keys or credential/cookie extraction, using `MutationObserver` generation stabilization and strict JSON response parsers.
+- **`agent.md` Instruction Engine (`agent.md`, `src/agent/agent-md-parser.ts`, `src/sidepanel/pages/AgentMdPage.tsx`):** Structured Markdown policy parsing with immutable safety invariants, conflict detection, file upload, and live policy preview.
+- **Autonomous Planning & Continuous Execution Engine (`src/agent/`):** Phase A–C task graph planner with cycle detection and dynamic replanning (`replan`), `ActionValidator`, loop/oscillation detection, execution limits, centralized recovery engine, durable `ExecutionCheckpoint` persistence, pause/resume, approval/context-preview gates, and emergency stop.
+- **General Browser Controller (`src/content/browser-controller.ts`, `src/browser/tab-controller.ts`):** Semantic element locators (`accessibleName`, `<label>`, ARIA role, visible text, placeholder, `data-testid`), `press_key` keyboard dispatch, `select_option` (native + SlimSelect), `MutationObserver` element waits, tab management, and GUVI practice vs. graded assessment safety detection (`src/adapters/guvi/guvi-workflow.ts`).
+- **Security Layer (`src/shared/security.ts`):** Message sender validation (rejecting external extensions and privileged calls from content script tabs), prompt-injection boundary tag neutralization, and token redaction.
+- **Agent Dashboard & Settings UI (`src/sidepanel/`):** Renamed product identity to **Browser-Automation**, added 4-stage `Execution Progress` indicator, task plan panel, live activity feed, approval/context-preview prompts, privacy controls, and run history.
+- **Documentation & Tests:** Added `docs/PROJECT_PROGRESS.md`, `docs/SECURITY.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/CHANGELOG.md`, and unit/integration/Chromium E2E tests covering autonomous execution, Gemini web bridge, security controls, Pause/Resume, and Emergency Stop.
+
+## [1.0.0] — 2026-12-01
+
+### Added
+- Initial Chrome Manifest V3 extension foundation (**CodePilot AI**): GUVI CodeKata adapter, Ace/Monaco/CodeMirror/Textarea editor integration, local LM Studio and OpenAI-compatible cloud providers, Monaco Side Panel Workspace, session storage, and initial Vitest/Playwright suite.
+

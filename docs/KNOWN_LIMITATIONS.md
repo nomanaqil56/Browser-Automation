@@ -1,17 +1,22 @@
 # Browser-Automation — Known Limitations
 
-1. **Gemini Web UI Coupling:**
-   - Primary autonomous reasoning interacts with `https://gemini.google.com` DOM controls (composer `<rich-textarea>` `.ql-editor`, Send/Stop controls, and login indicators). Significant upstream Gemini web UI changes or active CAPTCHA challenges will pause automation and surface `ui_changed` / `blocked_captcha` or `Gemini Sign-In Required` rather than attempting anti-bot bypasses.
-   - Requires the user to remain signed into a Google account in an open Gemini tab unless Optional Local AI (LM Studio) or Cloud AI fallback is configured in **Settings**.
+1. **Gemini Web Interface Dependency:**
+   - Because Gemini web-session reasoning interacts with the normal `https://gemini.google.com/*` DOM interface (without private API reverse engineering or cookie extraction), Google UI layout changes, regional rollouts, A/B experiments, rate limits, or CAPTCHA challenges can interrupt prompt submission or response parsing.
+   - Mitigation: `inspectGeminiDomState()` checks explicitly for `ServiceLogin` / `Sign in` banners, CAPTCHA iframes/challenges, rate-limit alerts, and missing composer/input controls, surfacing `unauthenticated`, `blocked_captcha`, `rate_limited`, or `ui_changed` errors instead of silently failing. Users can also configure local **LM Studio** or OpenAI-compatible Cloud API fallback in **Settings -> AI**.
 
-2. **Honest Authentication & Anti-Bot Compliance:**
-   - The extension never extracts browser cookies or tokens, never bypasses login walls, CAPTCHAs, rate limits, or clipboard/paste restrictions, and never auto-submits graded GUVI assessments.
+2. **Cloud Processing of Sent Context:**
+   - Using your logged-in Gemini browser session means task prompts and the minimal page observation approved for a step are transmitted to Google servers under your Google account.
+   - Mitigation: `Minimal Context Only` bounds context size (`maxContextChars`), skips `password`/`hidden` inputs, sanitizes secret prefixes, and `Ask & Preview Locally Before Sending` requires manual review before every Gemini request.
 
-3. **Manifest V3 Service Worker Suspension:**
-   - Chrome may suspend the MV3 background service worker after ~30 seconds of inactivity. Autonomous runs persist task plans, state, and `ExecutionCheckpoint` entries to local extension storage; after a restart during an in-flight action, `hydrateOrReconcile()` safely transitions the run into a paused state (`paused_ambiguous` when observed DOM/URL diffs indicate prior side effects) so the user can review and click **Resume**.
+3. **Chrome Manifest V3 Service Worker Suspension:**
+   - Chrome automatically suspends MV3 background service workers after short idle periods. Long uninterrupted waits cannot stay solely in memory.
+   - Mitigation: `AutonomousExecutionEngine` persists state, task graphs, retry counters, action history, and `ExecutionCheckpoint` entries to `chrome.storage.local` on every transition, uses `chrome.alarms` keepalive while active, and enters `paused_ambiguous` on restart to verify DOM/URL state before repeating consequential actions.
 
-4. **Local LM Studio Fallback & CORS:**
-   - LM Studio defaults to `"cors": false` on `127.0.0.1:1234`. Requests routed through extension background/UI host permissions (`http://127.0.0.1/*`, `http://localhost/*`) operate reliably, provided LM Studio's local server is running when Local AI mode is selected.
+4. **Platform-Specific Site Protections & Restricted Domains:**
+   - Browser internal pages (`chrome://`, `edge://`, Web Store) and Google sign-in pages (`accounts.google.com`) cannot be inspected or automated.
+   - Graded/proctored assessments and pages with `onpaste="return false"` or `readOnly` editors are intentionally blocked from automated insertion and submission.
+   - Cross-domain automation outside `guvi.in`, `gemini.google.com`, `127.0.0.1`, and `localhost` requires granting optional host permissions via **Grant Access** or **Settings -> Browser**.
 
-5. **E2E Automated Testing Scope:**
-   - Automated Playwright E2E tests verify live unauthenticated `https://gemini.google.com/app` detection, live `https://www.guvi.in/code-kata/` extraction/Ace editor insertion, and full autonomous planning/execution/Pause-Resume against real bundled extension scripts (`dist/content/gemini-content.js`) fed via a local deterministic Gemini DOM harness (avoiding credentialed live Google login automation in headless CI).
+5. **Automated Test Harness Boundaries:**
+   - Automated E2E tests never store or automate real Google credentials. Authenticated Gemini multi-step workflows are verified end-to-end in Chromium using Playwright `context.route('https://gemini.google.com/app*', ...)` driving the real built `dist/content/gemini-content.js`, while real live `https://gemini.google.com/app` is verified in E2E for honest signed-out authentication detection.
+
