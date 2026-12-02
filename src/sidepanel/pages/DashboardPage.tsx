@@ -1,20 +1,38 @@
 import { useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   BookOpen,
+  Bot,
   Bug,
+  CheckCircle2,
+  Circle,
+  Clock,
   Code2,
-  Cpu,
+  ExternalLink,
+  FileText,
   Globe,
+  Loader2,
+  OctagonX,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   TerminalSquare,
+  Trash2,
+  XCircle,
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES } from '@/shared/constants';
 import type {
+  AutonomousSessionState,
+  BrowserTabInfo,
   ConnectionStatusInfo,
   ExecutionOutputResult,
   ExtractedProblem,
+  GeminiTabStatus,
   PageContextSnapshot,
   SupportedLanguage,
 } from '@/shared/types';
@@ -27,8 +45,25 @@ interface DashboardPageProps {
   selectedLanguage: SupportedLanguage;
   workspaceCode: string;
   connectionStatus: ConnectionStatusInfo;
+  geminiStatus: GeminiTabStatus | null;
+  browserTabs: BrowserTabInfo[];
+  selectedTargetTabId: number | null;
+  agentState: AutonomousSessionState | null;
   isReadingPage: boolean;
   isGenerating: boolean;
+  onSelectTargetTab: (tabId: number | null) => void;
+  onRefreshTabs: () => Promise<unknown>;
+  onCheckGemini: () => Promise<unknown>;
+  onOpenGeminiTab: () => Promise<void>;
+  onOpenAgentMd: () => void;
+  onStartAgentTask: (params: { objective: string; startUrl?: string }) => Promise<unknown>;
+  onPauseAgent: () => Promise<void>;
+  onResumeAgent: () => Promise<void>;
+  onStopAgent: () => Promise<void>;
+  onRetryAgent: () => Promise<void>;
+  onClearAgentSession: () => Promise<void>;
+  onResolveApproval: (approved: boolean) => Promise<void>;
+  onResolveContextPreview: (approved: boolean) => Promise<void>;
   onReadProblem: () => Promise<void>;
   onSelectLanguage: (lang: SupportedLanguage) => Promise<void>;
   onSaveProblem: (problem: ExtractedProblem) => Promise<void>;
@@ -48,14 +83,59 @@ interface DashboardPageProps {
   theme: 'dark' | 'light';
 }
 
+function getAgentStatusChip(status: AutonomousSessionState['status'] | undefined): {
+  label: string;
+  classes: string;
+} {
+  switch (status) {
+    case 'running':
+      return { label: 'Running', classes: 'border-sky-500/40 bg-sky-500/15 text-sky-300' };
+    case 'planning':
+      return { label: 'Planning', classes: 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300' };
+    case 'recovering':
+      return { label: 'Recovering', classes: 'border-amber-500/40 bg-amber-500/15 text-amber-300' };
+    case 'waiting_approval':
+    case 'waiting_context_preview':
+    case 'paused_ambiguous':
+      return { label: 'Needs Input', classes: 'border-amber-500/50 bg-amber-500/15 text-amber-300' };
+    case 'paused':
+      return { label: 'Paused', classes: 'border-slate-600 bg-slate-800 text-slate-300' };
+    case 'completed':
+      return { label: 'Completed', classes: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' };
+    case 'stopped':
+      return { label: 'Stopped', classes: 'border-rose-500/40 bg-rose-500/15 text-rose-300' };
+    case 'failed':
+      return { label: 'Failed', classes: 'border-rose-500/40 bg-rose-500/15 text-rose-300' };
+    default:
+      return { label: 'Idle', classes: 'border-slate-700 bg-slate-800/70 text-slate-400' };
+  }
+}
+
 export function DashboardPage({
   pageContext,
   problem,
   selectedLanguage,
   workspaceCode,
   connectionStatus,
+  geminiStatus,
+  browserTabs,
+  selectedTargetTabId,
+  agentState,
   isReadingPage,
   isGenerating,
+  onSelectTargetTab,
+  onRefreshTabs,
+  onCheckGemini,
+  onOpenGeminiTab,
+  onOpenAgentMd,
+  onStartAgentTask,
+  onPauseAgent,
+  onResumeAgent,
+  onStopAgent,
+  onRetryAgent,
+  onClearAgentSession,
+  onResolveApproval,
+  onResolveContextPreview,
   onReadProblem,
   onSelectLanguage,
   onSaveProblem,
@@ -68,6 +148,8 @@ export function DashboardPage({
   onTestConnection,
   theme,
 }: DashboardPageProps) {
+  const [taskInput, setTaskInput] = useState('');
+  const [startUrlInput, setStartUrlInput] = useState('');
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const isDark = theme === 'dark';
 
@@ -75,13 +157,156 @@ export function DashboardPage({
     isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'
   }`;
 
+  const inputCls = `w-full rounded-md border px-2.5 py-1.5 text-xs outline-none ${
+    isDark
+      ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-500'
+      : 'border-slate-300 bg-white text-slate-900 focus:border-sky-500'
+  }`;
+
   const needsSitePermission =
     pageContext?.error && /permission|access/i.test(pageContext.error);
 
+  const tasks = agentState?.plan?.tasks ?? [];
+  const completedCount = tasks.filter(
+    (t) => t.status === 'completed' || t.status === 'skipped'
+  ).length;
+  const failedCount = tasks.filter((t) => t.status === 'failed' || t.status === 'blocked').length;
+  const pendingCount = tasks.filter(
+    (t) => t.status === 'pending' || t.status === 'in_progress'
+  ).length;
+  const progressPct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+
+  const isRunning =
+    agentState?.status === 'running' ||
+    agentState?.status === 'planning' ||
+    agentState?.status === 'recovering';
+  const isPausedOrWaiting =
+    agentState?.status === 'paused' ||
+    agentState?.status === 'paused_ambiguous' ||
+    agentState?.status === 'waiting_approval' ||
+    agentState?.status === 'waiting_context_preview';
+
+  const statusChip = getAgentStatusChip(agentState?.status);
+  const nonGeminiTabs = browserTabs.filter((t) => !t.isGemini);
+
+  const handleStartAgent = async () => {
+    const trimmed = taskInput.trim();
+    if (!trimmed) return;
+    await onStartAgentTask({
+      objective: trimmed,
+      startUrl: startUrlInput.trim() || undefined,
+    });
+  };
+
   return (
     <div className="space-y-3 p-3">
-      {/* Live Website & Environment Status */}
-      <div className={cardCls}>
+      {/* 1. AUTONOMOUS AGENT & GEMINI DASHBOARD */}
+      <div className={cardCls + ' space-y-2.5'}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Bot className="h-4 w-4 text-sky-400" />
+            <span className="text-xs font-semibold">Agent Dashboard</span>
+          </div>
+          <span
+            data-testid="agent-status-badge"
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusChip.classes}`}
+          >
+            {statusChip.label}
+          </span>
+        </div>
+
+        {/* Gemini Web Session Status */}
+        <div
+          className={`rounded-md border p-2 text-[11px] flex items-center justify-between gap-2 ${
+            connectionStatus.mode === 'gemini_web'
+              ? geminiStatus?.authenticated && geminiStatus?.interfaceReady
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              : 'border-slate-800 bg-slate-950/60 text-slate-300'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="font-semibold truncate">
+              {connectionStatus.mode === 'gemini_web'
+                ? geminiStatus?.authenticated && geminiStatus?.interfaceReady
+                  ? 'Gemini Web Session Ready'
+                  : geminiStatus?.state === 'unauthenticated'
+                    ? 'Gemini Sign-In Required'
+                    : geminiStatus?.state === 'tab_not_found'
+                      ? 'No Open Gemini Tab'
+                      : geminiStatus?.state === 'blocked_captcha'
+                        ? 'Gemini CAPTCHA Verification Needed'
+                        : geminiStatus?.state === 'ui_changed'
+                          ? 'Gemini Interface Changed'
+                          : 'Gemini Status Unverified'
+                : `Reasoning Engine: ${connectionStatus.mode.toUpperCase()} (${connectionStatus.state})`}
+            </div>
+            {geminiStatus?.errorMessage && connectionStatus.mode === 'gemini_web' && (
+              <p className="text-[10px] opacity-90 truncate">{geminiStatus.errorMessage}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => void onCheckGemini().then(() => onTestConnection())}
+              title="Verify AI / Gemini Connection"
+              className="rounded border border-slate-600/60 bg-slate-900/70 px-2 py-0.5 text-[10px] hover:bg-slate-800"
+            >
+              Verify
+            </button>
+            {connectionStatus.mode === 'gemini_web' && (
+              <button
+                type="button"
+                onClick={() => void onOpenGeminiTab()}
+                title="Open or focus Gemini tab"
+                className="inline-flex items-center gap-0.5 rounded border border-sky-500/40 bg-sky-500/20 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/30"
+              >
+                <ExternalLink className="h-2.5 w-2.5" />
+                <span>Gemini</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Target Browser Tab & Environment */}
+        <div className="space-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between text-slate-400">
+            <span className="inline-flex items-center gap-1">
+              <Globe className="h-3 w-3" />
+              Active Target Tab
+            </span>
+            <button
+              type="button"
+              onClick={() => void onRefreshTabs()}
+              className="text-[10px] text-sky-400 hover:underline"
+            >
+              Refresh Tabs
+            </button>
+          </div>
+          <select
+            aria-label="Target Browser Tab"
+            value={selectedTargetTabId ?? ''}
+            onChange={(e) => {
+              const val = e.target.value ? Number.parseInt(e.target.value, 10) : null;
+              onSelectTargetTab(val);
+              if (val !== null) {
+                void onReadProblem();
+              }
+            }}
+            className={inputCls}
+          >
+            {nonGeminiTabs.length === 0 ? (
+              <option value="">{pageContext?.title || 'Active webpage tab'}</option>
+            ) : (
+              nonGeminiTabs.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title.slice(0, 42)} ({new URL(t.url).hostname})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
         <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-1 text-slate-400">
@@ -107,17 +332,12 @@ export function DashboardPage({
 
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-1 text-slate-400">
-              <Cpu className="h-3 w-3 shrink-0" />
-              <span>AI Model</span>
+              <Activity className="h-3 w-3 shrink-0" />
+              <span>Progress</span>
             </div>
-            <button
-              type="button"
-              onClick={() => void onTestConnection()}
-              className="font-medium truncate text-left hover:text-sky-400 w-full"
-              title="Click to test AI connection"
-            >
-              {connectionStatus.model || 'Not selected'}
-            </button>
+            <p className="font-medium truncate">
+              {tasks.length > 0 ? `${completedCount}/${tasks.length} tasks (${progressPct}%)` : 'No active plan'}
+            </p>
           </div>
 
           <div className="space-y-0.5 min-w-0">
@@ -144,21 +364,27 @@ export function DashboardPage({
           </div>
         </div>
 
-        {pageContext?.detectedLanguage && pageContext.detectedLanguage !== selectedLanguage && (
-          <div className="mt-2 flex items-center justify-between rounded bg-sky-500/10 border border-sky-500/25 px-2 py-1 text-[11px] text-sky-300">
-            <span>Page language detected: {pageContext.detectedLanguage}</span>
-            <button
-              type="button"
-              onClick={() => void onSelectLanguage(pageContext.detectedLanguage!)}
-              className="font-semibold underline hover:text-sky-200"
-            >
-              Sync
-            </button>
+        {tasks.length > 0 && (
+          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-sky-500 transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
+
+        {pageContext?.isAssessmentRestricted && (
+          <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-200 flex items-start gap-1.5">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
+            <span>
+              Restricted or graded assessment detected. Automatic submission and restricted code
+              insertion are disabled.
+            </span>
           </div>
         )}
 
         {needsSitePermission && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded bg-amber-500/10 border border-amber-500/25 px-2 py-1.5 text-[11px] text-amber-300">
+          <div className="flex items-center justify-between gap-2 rounded bg-amber-500/10 border border-amber-500/25 px-2 py-1.5 text-[11px] text-amber-300">
             <span>Site permission is needed for this domain.</span>
             <button
               type="button"
@@ -172,10 +398,307 @@ export function DashboardPage({
         )}
       </div>
 
-      {/* Extracted Problem Preview / Editor */}
+      {/* 2. NATURAL-LANGUAGE TASK INPUT & AGENT CONTROLS */}
+      <div className={cardCls + ' space-y-2.5'}>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold">Autonomous Task Input</h2>
+          <button
+            type="button"
+            onClick={onOpenAgentMd}
+            className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
+          >
+            <FileText className="h-3 w-3" />
+            <span>Edit agent.md</span>
+          </button>
+        </div>
+
+        <textarea
+          aria-label="Autonomous task objective"
+          rows={2}
+          value={taskInput}
+          onChange={(e) => setTaskInput(e.target.value)}
+          placeholder="Describe a multi-step browser task (e.g., Inspect this GUVI problem, navigate to docs, or fill and verify the form)..."
+          className={inputCls + ' resize-none'}
+        />
+
+        <input
+          type="url"
+          aria-label="Optional start URL"
+          value={startUrlInput}
+          onChange={(e) => setStartUrlInput(e.target.value)}
+          placeholder="Optional target URL (leave blank to use active tab)"
+          className={inputCls}
+        />
+
+        {/* Execution Controls */}
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            disabled={!taskInput.trim() || isRunning}
+            onClick={() => void handleStartAgent()}
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            <Play className="h-3 w-3" />
+            <span>Start</span>
+          </button>
+
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={() => void onPauseAgent()}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+            >
+              <Pause className="h-3 w-3" />
+              <span>Pause</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!isPausedOrWaiting}
+              onClick={() => void onResumeAgent()}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+            >
+              <Play className="h-3 w-3" />
+              <span>Resume</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={!agentState || agentState.status === 'idle' || agentState.status === 'stopped'}
+            onClick={() => void onStopAgent()}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-500/50 bg-rose-600/20 px-2 py-1.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-600/35 disabled:opacity-40"
+          >
+            <OctagonX className="h-3 w-3" />
+            <span>Stop</span>
+          </button>
+        </div>
+
+        {agentState && (
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => void onRetryAgent()}
+              className="inline-flex items-center gap-1 text-sky-400 hover:underline"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Retry Current Step</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void onClearAgentSession()}
+              className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-400"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>Clear Session</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 3. USER APPROVAL / CONTEXT PREVIEW GATES */}
+      {agentState?.pendingContextPreview && (
+        <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+            <ShieldAlert className="h-4 w-4" />
+            <span>Gemini Context Sharing Preview</span>
+          </div>
+          <p className="text-[11px] text-amber-100">
+            Content below will be sent to Google Gemini via your logged-in browser session:
+          </p>
+          <pre className="max-h-36 overflow-auto rounded bg-slate-950 p-2 font-mono text-[10px] text-slate-200 whitespace-pre-wrap">
+            {agentState.pendingContextPreview.promptPreview}
+          </pre>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void onResolveContextPreview(true)}
+              className="flex-1 rounded bg-emerald-600 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-500"
+            >
+              Approve & Send
+            </button>
+            <button
+              type="button"
+              onClick={() => void onResolveContextPreview(false)}
+              className="flex-1 rounded border border-rose-500/40 py-1.5 text-[11px] text-rose-300 hover:bg-rose-500/20"
+            >
+              Decline & Stop
+            </button>
+          </div>
+        </div>
+      )}
+
+      {agentState?.pendingApproval && (
+        <div className="rounded-lg border border-sky-500/50 bg-sky-500/10 p-3 space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-sky-300">
+            <AlertTriangle className="h-4 w-4" />
+            <span>User Approval Required: {agentState.pendingApproval.action.type}</span>
+          </div>
+          <p className="text-[11px] text-slate-200">{agentState.pendingApproval.reason}</p>
+          <p className="text-[10px] font-mono text-slate-400 break-all">
+            Target: {agentState.pendingApproval.targetUrl}
+          </p>
+          <p className="text-[11px] text-slate-300">
+            Rationale: {agentState.pendingApproval.action.rationale}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void onResolveApproval(true)}
+              className="flex-1 rounded bg-sky-600 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500"
+            >
+              Approve Action
+            </button>
+            <button
+              type="button"
+              onClick={() => void onResolveApproval(false)}
+              className="flex-1 rounded border border-slate-700 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+            >
+              Decline & Pause
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Blocker / Final Summary Banner */}
+      {agentState?.blockerReason && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+          <span className="font-semibold">Status Note: </span>
+          {agentState.blockerReason}
+        </div>
+      )}
+
+      {agentState?.finalSummary && agentState.status === 'completed' && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
+          <span className="font-semibold">Completed: </span>
+          {agentState.finalSummary}
+        </div>
+      )}
+
+      {/* 4. EXECUTION PANEL */}
+      {agentState && (
+        <div className={cardCls + ' space-y-2'}>
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Execution Plan</span>
+            <span className="text-[10px] text-slate-400 font-mono">
+              Done {completedCount} · Pending {pendingCount} · Failed {failedCount}
+            </span>
+          </div>
+
+          <p className="text-[11px] text-slate-300">
+            <span className="text-slate-400">Objective:</span> {agentState.objective}
+          </p>
+
+          {agentState.currentAction && (
+            <div className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1.5 text-[11px] text-sky-200">
+              <span className="font-semibold">Current Action:</span> {agentState.currentAction.type} —{' '}
+              {agentState.currentAction.rationale}
+            </div>
+          )}
+
+          {tasks.length === 0 ? (
+            <p className="text-[11px] text-slate-400">Decomposing objective into tasks...</p>
+          ) : (
+            <div className="space-y-1.5">
+              {tasks.map((task) => {
+                const isCurrent = task.id === agentState.currentTaskId;
+                return (
+                  <div
+                    key={task.id}
+                    className={`rounded border p-2 text-[11px] ${
+                      isCurrent
+                        ? 'border-sky-500/50 bg-sky-500/10'
+                        : isDark
+                          ? 'border-slate-800 bg-slate-950/60'
+                          : 'border-slate-200 bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        {task.status === 'completed' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400 mt-0.5" />
+                        ) : task.status === 'failed' || task.status === 'blocked' ? (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400 mt-0.5" />
+                        ) : task.status === 'in_progress' ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 text-sky-400 animate-spin mt-0.5" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-medium break-words">
+                            <span className="font-mono text-[10px] text-slate-400 mr-1">
+                              {task.id}
+                            </span>
+                            {task.description}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Criteria: {task.completionCriteria}
+                          </div>
+                          {task.lastError && (
+                            <div className="text-[10px] text-rose-300 mt-0.5">{task.lastError}</div>
+                          )}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+                        {task.status}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 5. LIVE AGENT ACTIVITY */}
+      {agentState && agentState.activityLog.length > 0 && (
+        <div className={cardCls + ' space-y-2'}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold">Agent Activity</span>
+            <span className="text-[10px] text-slate-400">
+              Actions: {agentState.totalActionsExecuted} · AI calls: {agentState.totalGeminiRequests}
+            </span>
+          </div>
+          <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+            {[...agentState.activityLog].reverse().map((entry) => (
+              <div
+                key={entry.id}
+                className={`rounded border px-2 py-1.5 text-[11px] ${
+                  entry.level === 'error'
+                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                    : entry.level === 'warn'
+                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                      : entry.level === 'success'
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                        : isDark
+                          ? 'border-slate-800 bg-slate-950/50 text-slate-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium truncate">{entry.title}</span>
+                  <span className="shrink-0 inline-flex items-center gap-0.5 text-[9px] text-slate-400">
+                    <Clock className="h-2.5 w-2.5" />
+                    {new Date(entry.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                </div>
+                {entry.detail && (
+                  <p className="text-[10px] opacity-85 mt-0.5 break-words">{entry.detail}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 6. CODING & GUVI WORKFLOW PANEL (PRESERVED) */}
       <ProblemCard problem={problem} onSaveProblem={onSaveProblem} theme={theme} />
 
-      {/* Execution Status Summary if present */}
       {pageContext?.executionOutput && pageContext.executionOutput.status !== 'idle' && (
         <div className={cardCls}>
           <div className="flex items-center justify-between text-[11px]">
@@ -190,7 +713,6 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* Primary Actions */}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"

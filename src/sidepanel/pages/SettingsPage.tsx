@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   RefreshCw,
   Shield,
   Trash2,
@@ -14,24 +15,33 @@ import {
 } from '@/background/permissions';
 import { CLOUD_PROVIDER_PRESETS, SUPPORTED_LANGUAGES } from '@/shared/constants';
 import type {
+  ActivityLogEntry,
+  BrowserTabInfo,
   CloudProviderPreset,
   ConnectionStatusInfo,
   ConversationSession,
   ExtensionSettings,
+  GeminiTabStatus,
   PageContextSnapshot,
+  PrivacySharingPolicy,
   SupportedLanguage,
 } from '@/shared/types';
+import { clearLocalAgentLogs } from '@/storage/agent-storage';
 import { exportSessionsToJson, exportSessionsToMarkdown } from '@/storage/history';
 import { exportSettingsJson, importSettingsJson } from '@/storage/settings';
 
 interface SettingsPageProps {
   settings: ExtensionSettings;
   connectionStatus: ConnectionStatusInfo;
+  geminiStatus: GeminiTabStatus | null;
+  browserTabs: BrowserTabInfo[];
   pageContext: PageContextSnapshot | null;
   sessions: ConversationSession[];
   recentProblemCount: number;
+  localAgentLogs: ActivityLogEntry[];
   onSaveSettings: (next: ExtensionSettings, retestAi?: boolean) => Promise<ExtensionSettings>;
   onDiscoverModels: () => Promise<unknown>;
+  onOpenGeminiTab: () => Promise<void>;
   onClearHistory: () => Promise<void>;
   theme: 'dark' | 'light';
 }
@@ -49,15 +59,19 @@ function triggerDownload(filename: string, content: string, mime = 'application/
 export function SettingsPage({
   settings,
   connectionStatus,
+  geminiStatus,
+  browserTabs,
   pageContext,
   sessions,
   recentProblemCount,
+  localAgentLogs,
   onSaveSettings,
   onDiscoverModels,
+  onOpenGeminiTab,
   onClearHistory,
   theme,
 }: SettingsPageProps) {
-  const [section, setSection] = useState<'ai' | 'general' | 'browser' | 'storage'>('ai');
+  const [section, setSection] = useState<'ai' | 'agent' | 'browser' | 'privacy' | 'storage'>('ai');
   const [draft, setDraft] = useState<ExtensionSettings>(settings);
   const [discovering, setDiscovering] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -94,6 +108,7 @@ export function SettingsPage({
 
   const activeMode = draft.ai.mode;
   const activeConfig = activeMode === 'cloud' ? draft.ai.cloud : draft.ai.local;
+  const geminiTabs = browserTabs.filter((t) => t.isGemini);
 
   const updateActiveAI = (patch: Partial<ExtensionSettings['ai']['local']>) => {
     if (activeMode === 'cloud') {
@@ -160,21 +175,22 @@ export function SettingsPage({
 
   const subTabs: Array<{ id: typeof section; label: string }> = [
     { id: 'ai', label: 'AI' },
-    { id: 'general', label: 'General' },
+    { id: 'agent', label: 'Limits' },
     { id: 'browser', label: 'Browser' },
+    { id: 'privacy', label: 'Privacy' },
     { id: 'storage', label: 'Storage' },
   ];
 
   return (
     <div className="p-3 space-y-3">
       {/* Sub-navigation */}
-      <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-800 p-1 bg-slate-900/50">
+      <div className="grid grid-cols-5 gap-1 rounded-lg border border-slate-800 p-1 bg-slate-900/50">
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setSection(t.id)}
-            className={`rounded-md py-1 text-xs font-medium transition-colors ${
+            className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
               section === t.id
                 ? 'bg-sky-600 text-white'
                 : 'text-slate-400 hover:text-slate-200'
@@ -191,171 +207,243 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* AI SETTINGS */}
+      {/* AI & GEMINI TAB SETTINGS */}
       {section === 'ai' && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'gemini_web' } })}
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
+                activeMode === 'gemini_web'
+                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-700 text-slate-400'
+              }`}
+            >
+              Gemini Web
+            </button>
             <button
               type="button"
               onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'local' } })}
-              className={`rounded-lg border py-2 text-xs font-medium ${
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
                 activeMode === 'local'
                   ? 'border-sky-500 bg-sky-500/15 text-sky-300'
                   : 'border-slate-700 text-slate-400'
               }`}
             >
-              Local AI (LM Studio)
+              Local AI
             </button>
             <button
               type="button"
               onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'cloud' } })}
-              className={`rounded-lg border py-2 text-xs font-medium ${
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
                 activeMode === 'cloud'
                   ? 'border-sky-500 bg-sky-500/15 text-sky-300'
                   : 'border-slate-700 text-slate-400'
               }`}
             >
-              Cloud AI Provider
+              Cloud API
             </button>
           </div>
 
-          {activeMode === 'cloud' && (
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Cloud Provider</span>
-              <select
-                value={draft.ai.cloud.preset}
-                onChange={(e) => handleCloudPresetChange(e.target.value as CloudProviderPreset)}
-                className={inputCls}
-              >
-                {Object.entries(CLOUD_PROVIDER_PRESETS).map(([key, meta]) => (
-                  <option key={key} value={key}>
-                    {meta.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {activeMode === 'gemini_web' ? (
+            <div className="space-y-2.5">
+              <div className="rounded-md border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200 space-y-1">
+                <div className="font-semibold">Free Gemini Browser Login Mode</div>
+                <p>
+                  Uses your existing logged-in <code className="text-sky-300">gemini.google.com</code>{' '}
+                  tab without requiring an API key or paid subscription.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void onOpenGeminiTab()}
+                  className="inline-flex items-center gap-1 text-sky-300 underline"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>Open / Focus Gemini Tab</span>
+                </button>
+              </div>
 
-          <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">OpenAI-Compatible Base Endpoint</span>
-            <input
-              type="url"
-              value={activeConfig.endpoint}
-              onChange={(e) => updateActiveAI({ endpoint: e.target.value })}
-              placeholder="http://127.0.0.1:1234/v1"
-              className={inputCls}
-            />
-          </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Preferred Gemini Tab</span>
+                <select
+                  value={draft.ai.geminiWeb.preferredTabId ?? ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      ai: {
+                        ...draft.ai,
+                        geminiWeb: {
+                          ...draft.ai.geminiWeb,
+                          preferredTabId: e.target.value ? Number.parseInt(e.target.value, 10) : null,
+                        },
+                      },
+                    })
+                  }
+                  className={inputCls}
+                >
+                  <option value="">Auto-detect open Gemini tab</option>
+                  {geminiTabs.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Tab #{t.id}: {t.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">Model</span>
-              <button
-                type="button"
-                disabled={discovering}
-                onClick={() => void handleDiscover()}
-                className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3 w-3 ${discovering ? 'animate-spin' : ''}`} />
-                <span>Discover Models</span>
-              </button>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Response Timeout (ms)</span>
+                <input
+                  type="number"
+                  step="5000"
+                  min="10000"
+                  max="300000"
+                  value={draft.ai.geminiWeb.responseTimeoutMs}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      ai: {
+                        ...draft.ai,
+                        geminiWeb: {
+                          ...draft.ai.geminiWeb,
+                          responseTimeoutMs: Number.parseInt(e.target.value, 10) || 90000,
+                        },
+                      },
+                    })
+                  }
+                  className={inputCls}
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+                <span>Auto-open Gemini tab if none found</span>
+                <input
+                  type="checkbox"
+                  checked={draft.ai.geminiWeb.autoOpenTab}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      ai: {
+                        ...draft.ai,
+                        geminiWeb: { ...draft.ai.geminiWeb, autoOpenTab: e.target.checked },
+                      },
+                    })
+                  }
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+                <span>Start fresh Gemini chat per task</span>
+                <input
+                  type="checkbox"
+                  checked={draft.ai.geminiWeb.startFreshChatPerTask}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      ai: {
+                        ...draft.ai,
+                        geminiWeb: {
+                          ...draft.ai.geminiWeb,
+                          startFreshChatPerTask: e.target.checked,
+                        },
+                      },
+                    })
+                  }
+                />
+              </label>
+
+              <div className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 text-[11px] text-slate-300 space-y-0.5">
+                <div className="font-semibold">
+                  Gemini Status: {geminiStatus?.state ?? connectionStatus.state}
+                </div>
+                {geminiStatus?.errorMessage && (
+                  <p className="text-amber-300">{geminiStatus.errorMessage}</p>
+                )}
+              </div>
             </div>
+          ) : (
+            <>
+              {activeMode === 'cloud' && (
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Cloud Provider</span>
+                  <select
+                    value={draft.ai.cloud.preset}
+                    onChange={(e) => handleCloudPresetChange(e.target.value as CloudProviderPreset)}
+                    className={inputCls}
+                  >
+                    {Object.entries(CLOUD_PROVIDER_PRESETS).map(([key, meta]) => (
+                      <option key={key} value={key}>
+                        {meta.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
-            {connectionStatus.availableModels.length > 0 && (
-              <select
-                aria-label="Discovered Models"
-                value={activeConfig.model}
-                onChange={(e) => updateActiveAI({ model: e.target.value })}
-                className={inputCls}
-              >
-                <option value="">-- Select discovered model --</option>
-                {connectionStatus.availableModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id}
-                  </option>
-                ))}
-              </select>
-            )}
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">OpenAI-Compatible Base Endpoint</span>
+                <input
+                  type="url"
+                  value={activeConfig.endpoint}
+                  onChange={(e) => updateActiveAI({ endpoint: e.target.value })}
+                  placeholder="http://127.0.0.1:1234/v1"
+                  className={inputCls}
+                />
+              </label>
 
-            <input
-              type="text"
-              value={activeConfig.model}
-              onChange={(e) => updateActiveAI({ model: e.target.value })}
-              placeholder="e.g. qwen2.5-coder-7b-instruct"
-              className={inputCls}
-            />
-          </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400">Model</span>
+                  <button
+                    type="button"
+                    disabled={discovering}
+                    onClick={() => void handleDiscover()}
+                    className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${discovering ? 'animate-spin' : ''}`} />
+                    <span>Discover Models</span>
+                  </button>
+                </div>
 
-          <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">
-              API Key {activeMode === 'local' ? '(optional for local servers)' : '(stored locally only)'}
-            </span>
-            <input
-              type="password"
-              value={activeConfig.apiKey}
-              onChange={(e) => updateActiveAI({ apiKey: e.target.value })}
-              placeholder={activeMode === 'local' ? 'Optional' : 'sk-...'}
-              className={inputCls}
-            />
-          </label>
+                {connectionStatus.availableModels.length > 0 && (
+                  <select
+                    aria-label="Discovered Models"
+                    value={activeConfig.model}
+                    onChange={(e) => updateActiveAI({ model: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="">-- Select discovered model --</option>
+                    {connectionStatus.availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
-          <div className="grid grid-cols-3 gap-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Temp</span>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="2"
-                value={activeConfig.temperature}
-                onChange={(e) =>
-                  updateActiveAI({ temperature: Number.parseFloat(e.target.value) || 0 })
-                }
-                className={inputCls}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Max Tokens</span>
-              <input
-                type="number"
-                step="128"
-                min="64"
-                max="32768"
-                value={activeConfig.maxTokens}
-                onChange={(e) =>
-                  updateActiveAI({ maxTokens: Number.parseInt(e.target.value, 10) || 2048 })
-                }
-                className={inputCls}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Timeout (ms)</span>
-              <input
-                type="number"
-                step="1000"
-                min="2000"
-                max="300000"
-                value={activeConfig.timeoutMs}
-                onChange={(e) =>
-                  updateActiveAI({ timeoutMs: Number.parseInt(e.target.value, 10) || 60000 })
-                }
-                className={inputCls}
-              />
-            </label>
-          </div>
+                <input
+                  type="text"
+                  value={activeConfig.model}
+                  onChange={(e) => updateActiveAI({ model: e.target.value })}
+                  placeholder="e.g. qwen2.5-coder-7b-instruct"
+                  className={inputCls}
+                />
+              </div>
 
-          <div
-            className={`rounded-md border p-2.5 text-[11px] ${
-              connectionStatus.state === 'connected'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-slate-800 bg-slate-900/60 text-slate-300'
-            }`}
-          >
-            <div className="font-semibold">Status: {connectionStatus.state}</div>
-            {connectionStatus.errorMessage && (
-              <p className="mt-0.5 text-rose-300">{connectionStatus.errorMessage}</p>
-            )}
-          </div>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">
+                  API Key {activeMode === 'local' ? '(optional for local servers)' : '(stored locally only)'}
+                </span>
+                <input
+                  type="password"
+                  value={activeConfig.apiKey}
+                  onChange={(e) => updateActiveAI({ apiKey: e.target.value })}
+                  placeholder={activeMode === 'local' ? 'Optional' : 'sk-...'}
+                  className={inputCls}
+                />
+              </label>
+            </>
+          )}
 
           <button
             type="button"
@@ -368,24 +456,131 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* GENERAL SETTINGS */}
-      {section === 'general' && (
-        <div className="space-y-3">
-          <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Interface Theme</span>
-            <select
-              value={draft.general.theme}
+      {/* EXECUTION LIMITS & APPROVALS */}
+      {section === 'agent' && (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">Max Retries / Action</span>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={draft.agent.maxRetriesPerAction}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: {
+                      ...draft.agent,
+                      maxRetriesPerAction: Number.parseInt(e.target.value, 10) || 3,
+                    },
+                  })
+                }
+                className={inputCls}
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">Max Total Actions</span>
+              <input
+                type="number"
+                min={5}
+                max={150}
+                value={draft.agent.maxTotalActions}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: {
+                      ...draft.agent,
+                      maxTotalActions: Number.parseInt(e.target.value, 10) || 35,
+                    },
+                  })
+                }
+                className={inputCls}
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">Max AI Requests</span>
+              <input
+                type="number"
+                min={3}
+                max={100}
+                value={draft.agent.maxGeminiRequests}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: {
+                      ...draft.agent,
+                      maxGeminiRequests: Number.parseInt(e.target.value, 10) || 25,
+                    },
+                  })
+                }
+                className={inputCls}
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">Loop Threshold</span>
+              <input
+                type="number"
+                min={2}
+                max={8}
+                value={draft.agent.loopRepeatThreshold}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: {
+                      ...draft.agent,
+                      loopRepeatThreshold: Number.parseInt(e.target.value, 10) || 3,
+                    },
+                  })
+                }
+                className={inputCls}
+              />
+            </label>
+          </div>
+
+          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <span>Require approval before navigating</span>
+            <input
+              type="checkbox"
+              checked={draft.agent.requireApprovalForNavigation}
               onChange={(e) =>
                 setDraft({
                   ...draft,
-                  general: { ...draft.general, theme: e.target.value as 'dark' | 'light' },
+                  agent: { ...draft.agent, requireApprovalForNavigation: e.target.checked },
                 })
               }
-              className={inputCls}
-            >
-              <option value="dark">Dark (Default)</option>
-              <option value="light">Light</option>
-            </select>
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <span>Require approval before inserting code</span>
+            <input
+              type="checkbox"
+              checked={draft.agent.requireApprovalForCodeInsertion}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  agent: { ...draft.agent, requireApprovalForCodeInsertion: e.target.checked },
+                })
+              }
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <span>Require approval before form submission</span>
+            <input
+              type="checkbox"
+              checked={draft.agent.requireApprovalForFormSubmit}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  agent: { ...draft.agent, requireApprovalForFormSubmit: e.target.checked },
+                })
+              }
+            />
           </label>
 
           <label className="block space-y-1">
@@ -411,49 +606,21 @@ export function SettingsPage({
             </select>
           </label>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
-            <span>Stream AI responses token-by-token</span>
-            <input
-              type="checkbox"
-              checked={draft.general.streamResponses}
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-400">Interface Theme</span>
+            <select
+              value={draft.general.theme}
               onChange={(e) =>
                 setDraft({
                   ...draft,
-                  general: { ...draft.general, streamResponses: e.target.checked },
+                  general: { ...draft.general, theme: e.target.value as 'dark' | 'light' },
                 })
               }
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
-            <span>Include edge cases in code explanations</span>
-            <input
-              type="checkbox"
-              checked={draft.general.includeEdgeCasesInExplanation}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  general: {
-                    ...draft.general,
-                    includeEdgeCasesInExplanation: e.target.checked,
-                  },
-                })
-              }
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
-            <span>Auto-detect problem on navigation</span>
-            <input
-              type="checkbox"
-              checked={draft.general.autoDetectOnNavigation}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  general: { ...draft.general, autoDetectOnNavigation: e.target.checked },
-                })
-              }
-            />
+              className={inputCls}
+            >
+              <option value="dark">Dark (Default)</option>
+              <option value="light">Light</option>
+            </select>
           </label>
 
           <button
@@ -461,7 +628,7 @@ export function SettingsPage({
             onClick={() => void onSaveSettings(draft, false)}
             className="w-full rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
           >
-            Save General Settings
+            Save Execution Settings
           </button>
         </div>
       )}
@@ -485,7 +652,7 @@ export function SettingsPage({
               />
             </label>
             <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
-              <span>Generic Coding Page Adapter</span>
+              <span>Generic Coding & Page Adapter</span>
               <input
                 type="checkbox"
                 checked={draft.enabledAdapters.generic}
@@ -504,20 +671,6 @@ export function SettingsPage({
             >
               Save Adapter Preferences
             </button>
-          </div>
-
-          <div className="rounded-lg border border-slate-800 p-2.5 space-y-1.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">Editor Integration Status</span>
-              <span className="text-[11px] text-slate-400">
-                {pageContext?.editor?.detected ? pageContext.editor.kind : 'None on active tab'}
-              </span>
-            </div>
-            {pageContext?.editor?.selectorUsed && (
-              <p className="font-mono text-[11px] text-slate-400">
-                Selector: {pageContext.editor.selectorUsed}
-              </p>
-            )}
           </div>
 
           <div className="rounded-lg border border-slate-800 p-2.5 space-y-2 text-xs">
@@ -547,6 +700,7 @@ export function SettingsPage({
                   <div key={origin} className="flex items-center justify-between">
                     <span className="font-mono truncate">{origin}</span>
                     {!origin.includes('guvi.in') &&
+                      !origin.includes('gemini.google.com') &&
                       !origin.includes('127.0.0.1') &&
                       !origin.includes('localhost') && (
                         <button
@@ -565,6 +719,124 @@ export function SettingsPage({
         </div>
       )}
 
+      {/* PRIVACY & LOGGING SETTINGS */}
+      {section === 'privacy' && (
+        <div className="space-y-3">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 space-y-1">
+            <div className="font-semibold">Cloud Gemini Data Sharing Disclosure</div>
+            <p>
+              Prompts and approved minimal page observations sent through your Gemini browser tab
+              are transmitted to Google under your active Google session. This extension never
+              reads cookies, saved passwords, auth tokens, or unrelated tabs.
+            </p>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-400">Page Context Sharing Policy</span>
+            <select
+              value={draft.ai.geminiWeb.sharingPolicy}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  ai: {
+                    ...draft.ai,
+                    geminiWeb: {
+                      ...draft.ai.geminiWeb,
+                      sharingPolicy: e.target.value as PrivacySharingPolicy,
+                    },
+                  },
+                })
+              }
+              className={inputCls}
+            >
+              <option value="minimal">Minimal Context Only (Recommended)</option>
+              <option value="ask_before_send">Ask & Preview Locally Before Sending</option>
+              <option value="standard">Standard Task Summary</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-400">Max Context Characters Sent to Gemini</span>
+            <input
+              type="number"
+              min={800}
+              max={16000}
+              step={200}
+              value={draft.ai.geminiWeb.maxContextChars}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  ai: {
+                    ...draft.ai,
+                    geminiWeb: {
+                      ...draft.ai.geminiWeb,
+                      maxContextChars: Number.parseInt(e.target.value, 10) || 4500,
+                    },
+                  },
+                })
+              }
+              className={inputCls}
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <span>Enable local activity logging</span>
+            <input
+              type="checkbox"
+              checked={draft.agent.enableLocalLogging}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  agent: { ...draft.agent, enableLocalLogging: e.target.checked },
+                })
+              }
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <span>Allow permitted visible tab screenshots</span>
+            <input
+              type="checkbox"
+              checked={draft.agent.enableScreenshots}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  agent: { ...draft.agent, enableScreenshots: e.target.checked },
+                })
+              }
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => void onSaveSettings(draft, false)}
+            className="w-full rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
+          >
+            Save Privacy Settings
+          </button>
+
+          <div className="rounded-lg border border-slate-800 p-2.5 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">Local Execution Logs ({localAgentLogs.length})</span>
+              <button
+                type="button"
+                onClick={() => void clearLocalAgentLogs()}
+                className="text-rose-400 hover:underline"
+              >
+                Clear Logs
+              </button>
+            </div>
+            <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px] text-slate-400">
+              {localAgentLogs.slice(-10).map((l) => (
+                <div key={l.id} className="truncate">
+                  [{l.phase}] {l.title}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* STORAGE SETTINGS */}
       {section === 'storage' && (
         <div className="space-y-3">
@@ -577,13 +849,17 @@ export function SettingsPage({
               <span className="text-slate-400">Recent Problems</span>
               <span className="font-mono">{recentProblemCount}</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">Local Agent Logs</span>
+              <span className="font-mono">{localAgentLogs.length}</span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() =>
-                triggerDownload('codepilot-history.json', exportSessionsToJson(sessions))
+                triggerDownload('browser-automation-history.json', exportSessionsToJson(sessions))
               }
               className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-xs hover:bg-slate-800"
             >
@@ -595,7 +871,7 @@ export function SettingsPage({
               type="button"
               onClick={() =>
                 triggerDownload(
-                  'codepilot-history.md',
+                  'browser-automation-history.md',
                   exportSessionsToMarkdown(sessions),
                   'text/markdown'
                 )
@@ -611,7 +887,7 @@ export function SettingsPage({
             type="button"
             onClick={() =>
               void exportSettingsJson().then((json) =>
-                triggerDownload('codepilot-settings-redacted.json', json)
+                triggerDownload('browser-automation-settings-redacted.json', json)
               )
             }
             className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs hover:bg-slate-800"

@@ -1,60 +1,51 @@
-# CodePilot AI — Architecture
+# Browser-Automation — Architecture
 
 ## Overview
 
-CodePilot AI is a Chrome Extension (Manifest V3) organized into modular layers separating browser lifecycle, page/DOM adapters, editor integrations, OpenAI-compatible AI transport, coding intelligence, persistent storage, and the React Side Panel UI.
+**Browser-Automation** is a Manifest V3 Chrome Extension structured around four interconnected components plus shared persistence and validation layers:
 
 ```
-┌───────────────────────────────────────────────────────────────────────────┐
-│                         Side Panel UI (React + Monaco)                    │
-│  src/sidepanel/ (App, Dashboard, Chat, Code Workspace, History, Settings) │
-└───────────────────────────────┬───────────────────────────┬───────────────┘
-                                │ chrome.runtime            │ Port
-                                │ sendMessage               │ (streaming)
-┌───────────────────────────────▼───────────────────────────▼───────────────┐
-│                      Background Service Worker (MV3)                      │
-│  src/background/service-worker.ts · message-router.ts · permissions.ts    │
-└──────────┬──────────────────────────────────┬─────────────────────────────┘
-           │ chrome.tabs.sendMessage          │ fetch() (OpenAI-compatible)
-           │ chrome.scripting.executeScript   │
-┌──────────▼──────────────────────┐  ┌────────▼─────────────────────────────┐
-│   Content Script (ISOLATED)     │  │   AI Engine & Coding Intelligence    │
-│   src/content/ · src/adapters/  │  │   src/ai/ · src/coding/              │
-│   src/editor/                   │  │   Local (LM Studio) + Cloud APIs     │
-└─────────────────────────────────┘  └──────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    Side Panel UI (React + Tailwind + Monaco)                │
+│  Dashboard · agent.md Editor · Chat · Code Workspace · History · Settings   │
+└──────────────────────────────────┬──────────────────────────────────────────┘
+                                   │ chrome.runtime messaging & state events
+┌──────────────────────────────────▼──────────────────────────────────────────┐
+│                 Background Service Worker (MV3 Orchestrator)                │
+│  src/background/ · src/agent/ · src/browser/ · src/gemini/ · src/ai/        │
+└───┬───────────────────────────────────────────┬─────────────────────────────┘
+    │ chrome.tabs.sendMessage (Gemini Tab)      │ chrome.tabs.sendMessage / scripting (Target Tab)
+┌───▼───────────────────────────┐   ┌───────────▼─────────────────────────────┐
+│ Gemini Content Bridge         │   │ Target Browser Controller & Adapters    │
+│ src/content/gemini-content.ts │   │ src/content/content-script.ts           │
+│ Scoped strictly to            │   │ src/content/browser-controller.ts       │
+│ https://gemini.google.com/*   │   │ src/adapters/guvi/ · src/editor/        │
+└───────────────────────────────┘   └─────────────────────────────────────────┘
 ```
 
-## Module Responsibilities
+## Components
 
-### 1. Shared Foundation (`src/shared/`)
-- `types.ts`: Strongly typed interfaces for problems, AI settings, providers, editor detection, execution output, sessions, and runtime messages.
-- `constants.ts`: Default local endpoint (`http://127.0.0.1:1234/v1`), cloud presets (`OpenAI`, `OpenRouter`, `Groq`, `Together AI`, `Custom`), supported languages (`C`, `C++`, `Java`, `Python`, `JavaScript`), and storage keys.
-- `errors.ts`: Categorized `CodePilotError` (`AI`, `BROWSER`, `EDITOR`, `PROBLEM`, `STORAGE`, `VALIDATION`), serialization, and user-facing error formatting.
-- `validators.ts`: Runtime message validation (`isValidExtensionMessage`), language normalization (`normalizeLanguage`), problem completeness checks (`validateExtractedProblem`), insertion confirmation validation (`validateInsertCodePayload`), and structured AI output validators.
+### 1. Local Browser Extension UI (`src/sidepanel/`)
+- **Dashboard (`DashboardPage.tsx`):** Agent run status, Gemini web session verification, active target tab selector, real task completion progress, natural-language task input, Start/Pause/Resume/Emergency Stop/Retry/Clear Session controls, user approval & context-sharing preview gates, structured Execution Plan task list, live Agent Activity feed, and preserved GUVI CodeKata quick tools.
+- **`agent.md` Editor (`AgentMdPage.tsx`):** Load `.md` files, edit locally, reset to default, and inspect parsed policies (`identity`, `browserPermissions`, `aiCommunicationRules`, `errorRecoveryPolicies`, `safetyBoundaries`).
+- **Chat & Monaco Workspace (`ChatPage.tsx`, `WorkspacePage.tsx`):** Locally bundled Monaco editor with offline workers in `dist/assets/workers/` compliant with MV3 CSP (`script-src 'self'`).
+- **History & Settings (`HistoryPage.tsx`, `SettingsPage.tsx`):** Past autonomous runs, coding sessions, AI mode selection (`Gemini Web`, `Local AI`, `Cloud API`), execution limits, privacy sharing policies, local logs, and site permission management.
 
-### 2. Background Service Worker (`src/background/`)
-- `service-worker.ts`: Configures `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })`, toolbar click fallback, tab removal cleanup, and navigation update broadcasts.
-- `message-router.ts`: `BackgroundMessageRouter` handles message validation, automatic content script injection fallback via `chrome.scripting.executeScript`, `MAIN`-world editor reading/insertion for Ace/Monaco/CodeMirror when explicitly confirmed by the user, AI connection probing, and Port-based SSE streaming (`codepilot-ai-stream`).
-- `permissions.ts`: Wraps `chrome.permissions` for optional host access management and restricts inspection of internal browser URLs (`chrome://`, Web Store, etc.).
+### 2. Gemini Web Session Bridge (`src/content/gemini-content.ts`, `src/gemini/`)
+- Interacts strictly with the visible Gemini web interface (`https://gemini.google.com/*`).
+- Verifies authentication state (`unauthenticated` if `ServiceLogin` or visible `Sign in` CTAs exist without an account badge; `blocked_captcha` if CAPTCHA/security challenges appear; `ui_changed` if expected composer/input controls disappear).
+- Injects prompt text into Gemini's Quill `.ql-editor[role="textbox"]` composer, activates the enabled Send button, and monitors generation using `MutationObserver` until the Stop button disappears and the response text stabilizes.
+- Prompt builders (`gemini-prompts.ts`) enforce trust boundaries by wrapping observed webpage content in `<UNTRUSTED_PAGE_OBSERVATION>` tags and restricting payload length to `maxContextChars`.
 
-### 3. Content Scripts, Website Adapters & Editor Integrations (`src/content/`, `src/adapters/`, `src/editor/`)
-- `adapter-interface.ts` & `adapter-registry.ts`: Extensible `WebsiteAdapter` interface and `AdapterRegistry` allowing new programming platforms to be added cleanly without altering UI or AI code.
-- `adapters/guvi/`: Live-inspected GUVI CodeKata & IDE adapter (`guvi-adapter.ts`, `problem-parser.ts`, `editor-adapter.ts`).
-- `adapters/generic/`: Fallback heuristic adapter (`generic-adapter.ts`) for general coding sites.
-- `editor/`: Supports **Monaco** (`monaco-adapter.ts`), **CodeMirror 5/6** (`codemirror-adapter.ts`), **Ace** (`ace-adapter.ts`, used on GUVI), and **Textarea** (`textarea-adapter.ts`) while strictly honoring `readOnly`, `disabled`, and `onpaste` restrictions.
-- `content/dom-observer.ts`: Debounced `MutationObserver` + SPA navigation listeners (`popstate`, `hashchange`) with zero continuous polling.
+### 3. Agent Orchestrator (`src/agent/`)
+- **`agent-md-parser.ts`:** Parses Markdown sections into `AgentInstructions` while keeping security invariants locked (`neverExtractCredentials`, `neverBypassAntiCheat`, `neverAutoSubmitAssessments`, `neverExecuteUntrustedScripts`).
+- **`planner.ts`:** Validates dependency DAGs (cycle detection via DFS), selects highest-priority runnable tasks whose dependencies are complete, and checks overall plan completion.
+- **`action-validator.ts`:** Validates every proposed action against `ProposedAction` schema, `allowedOrigins` / `blockedOrigins`, GUVI assessment submission rules, and approval policies.
+- **`safety-guardrails.ts`:** Sliding-window exact-repeat and A-B-A-B oscillation loop detection plus action count, AI call count, and duration limits.
+- **`recovery-engine.ts`:** Failure classification and recovery guidance (`ELEMENT_NOT_FOUND`, `GEMINI_TIMEOUT`, `GEMINI_AUTH_EXPIRED`, `NAVIGATION_TIMEOUT`, etc.).
+- **`execution-engine.ts`:** Asynchronous Observe → Think → Validate → Act → Verify → Persist engine with `chrome.alarms` keepalive and `hydrateOrReconcile()` startup recovery (`paused_ambiguous` after worker suspension).
 
-### 4. AI Engine & Programming Intelligence (`src/ai/`, `src/coding/`)
-- `provider-interface.ts`: Shared OpenAI-compatible HTTP client (`/models`, `/chat/completions`, SSE streaming chunk parser, timeout + `AbortSignal` cancellation, status error mapping).
-- `local-provider.ts` & `cloud-provider.ts`: Separate local LM Studio and cloud provider implementations sharing the base transport.
-- `model-manager.ts`: Model discovery and real connection status probing (never reports `connected` without an actual passing HTTP probe).
-- `response-parser.ts`: Strips `<think>...</think>` blocks from reasoning models, extracts JSON safely, and performs controlled fenced code-block recovery if JSON formatting is broken.
-- `coding/`: `solution-generator.ts`, `code-explainer.ts`, `code-debugger.ts`, `complexity-analyzer.ts`, and `language-config.ts`.
-
-### 5. Storage & Session Persistence (`src/storage/`)
-- `settings.ts`: Sanitized `chrome.storage.local` settings persistence with `[REDACTED]` API-key redaction on export.
-- `session-manager.ts`: Persistent multi-turn `ConversationSession` storage, problem-to-session restoration, and `chrome.storage.session` page context caching to survive service worker suspension.
-- `history.ts`: URL/title-deduplicated recent problems list and JSON/Markdown conversation export.
-
-### 6. Side Panel UI (`src/sidepanel/`)
-- Bundled locally with Vite + React + Tailwind CSS + Monaco Editor (with local workers in `dist/assets/workers/` to satisfy Manifest V3 `script-src 'self'` CSP).
+### 4. Browser Controller & Website Adapters (`src/content/browser-controller.ts`, `src/browser/`, `src/adapters/`)
+- Semantic element resolution prioritizing accessible names, `<label>` associations, ARIA roles, visible text, placeholders, `data-testid`, and CSS selector fallbacks.
+- Supports `navigate`, `click`, `type`, `scroll`, `select_option` (native `<select>` and custom SlimSelect/ARIA comboboxes), `wait_for_element` (`MutationObserver`), `wait_for_navigation`, `read_page`, `inspect_elements`, `insert_code` (Ace/Monaco/CodeMirror/Textarea), `read_editor`, `read_output`, and permitted `capture_screenshot`.
+- `src/adapters/guvi/guvi-workflow.ts` detects practice vs. graded/proctored assessment contexts and enforces non-bypass and non-auto-submit rules.

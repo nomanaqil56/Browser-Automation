@@ -67,6 +67,7 @@ describe('Background <-> Content Script <-> Adapter Integration', () => {
   beforeEach(async () => {
     await chrome.storage.local.clear();
     const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.ai.mode = 'local';
     settings.ai.local.endpoint = endpointUrl;
     settings.ai.local.model = 'qwen2.5-coder-7b-instruct';
     settings.general.streamResponses = false;
@@ -101,8 +102,13 @@ describe('Background <-> Content Script <-> Adapter Integration', () => {
     vi.mocked(
       chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
     ).mockResolvedValue([
-      { id: 101, url: 'https://www.guvi.in/code-kata/odd-or-even-sum/', title: 'GUVI' } as chrome.tabs.Tab,
+      { id: 101, url: 'https://www.guvi.in/code-kata/odd-or-even-sum/', title: 'GUVI', active: true } as chrome.tabs.Tab,
     ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockResolvedValue(
+      { id: 101, url: 'https://www.guvi.in/code-kata/odd-or-even-sum/', title: 'GUVI', active: true } as chrome.tabs.Tab
+    );
     vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, msg) => {
       return contentController.handleMessage(msg);
     });

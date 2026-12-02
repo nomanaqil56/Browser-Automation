@@ -1,0 +1,321 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AutonomousExecutionEngine } from '@/agent/execution-engine';
+import { AIClient } from '@/ai/ai-client';
+import { BrowserTabController } from '@/browser/tab-controller';
+import { createContentController } from '@/content/content-script';
+import type { GeminiWebBridge } from '@/gemini/gemini-bridge';
+import { DEFAULT_SETTINGS } from '@/shared/constants';
+import { saveAutonomousState } from '@/storage/agent-storage';
+import { saveSettings } from '@/storage/settings';
+
+function makeSimulatedPage() {
+  const doc = new DOMParser().parseFromString(
+    `<!doctype html>
+    <html>
+      <head><title>Demo Workflow App</title></head>
+      <body>
+        <main>
+          <h1>Invoice Form</h1>
+          <label for="customer-field">Customer Name</label>
+          <input id="customer-field" type="text" />
+          <button id="save-btn" type="button">Save Entry</button>
+          <div id="result" role="status"></div>
+        </main>
+      </body>
+    </html>`,
+    'text/html'
+  );
+  const btn = doc.querySelector('#save-btn')!;
+  const resEl = doc.querySelector('#result')!;
+  btn.addEventListener('click', () => {
+    const val = (doc.querySelector('#customer-field') as HTMLInputElement).value;
+    resEl.textContent = `Saved invoice for ${val}`;
+  });
+  return doc;
+}
+
+describe('AutonomousExecutionEngine Integration', () => {
+  beforeEach(async () => {
+    await chrome.storage.local.clear();
+    await saveSettings(structuredClone(DEFAULT_SETTINGS));
+  });
+
+  it('executes full Observe-Think-Validate-Act-Verify loop via Gemini Web until objective completion', async () => {
+    const doc = makeSimulatedPage();
+    const contentCtrl = createContentController(doc, 'http://127.0.0.1:4100/invoice');
+    const tabCtrl = new BrowserTabController();
+
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockResolvedValue(
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true, status: 'complete' } as chrome.tabs.Tab
+    );
+    vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, msg) => {
+      return contentCtrl.handleMessage(msg);
+    });
+
+    // Scripted Gemini Web Bridge responses covering Plan -> Type -> Complete task-001 -> Click -> Complete task-002 -> Final Verify
+    let step = 0;
+    const responses = [
+      // 1. Planning response
+      JSON.stringify({
+        objective: 'Enter Acme Corp and save entry',
+        targetWebsites: ['http://127.0.0.1:4100/invoice'],
+        requiredResources: ['Invoice Form'],
+        constraints: ['Do not navigate away'],
+        completionConditions: ['Saved banner shows Acme Corp'],
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Fill Customer Name with Acme Corp',
+            priority: 'high',
+            dependencies: [],
+            executionMethod: 'browser_action',
+            completionCriteria: 'Customer Name equals Acme Corp',
+          },
+          {
+            id: 'task-002',
+            description: 'Click Save Entry button',
+            priority: 'high',
+            dependencies: ['task-001'],
+            executionMethod: 'browser_action',
+            completionCriteria: 'Banner shows Saved invoice for Acme Corp',
+          },
+        ],
+      }),
+      // 2. Step for task-001: type Acme Corp
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'type',
+        target: { label: 'Customer Name' },
+        text: 'Acme Corp',
+        rationale: 'Enter customer name',
+        expectedOutcome: 'Field holds Acme Corp',
+      }),
+      // 3. Complete task-001
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'complete_task',
+        rationale: 'Customer Name updated cleanly',
+        expectedOutcome: 'Proceed to task-002',
+        resultNote: 'Entered Acme Corp',
+      }),
+      // 4. Step for task-002: click Save Entry
+      JSON.stringify({
+        taskId: 'task-002',
+        type: 'click',
+        target: { text: 'Save Entry', role: 'button' },
+        rationale: 'Save the invoice entry',
+        expectedOutcome: 'Result banner shows Saved invoice for Acme Corp',
+      }),
+      // 5. Complete task-002
+      JSON.stringify({
+        taskId: 'task-002',
+        type: 'complete_task',
+        rationale: 'Observed Saved invoice for Acme Corp',
+        expectedOutcome: 'All tasks done',
+        resultNote: 'Saved banner verified',
+      }),
+      // 6. Final verification
+      JSON.stringify({
+        objectiveCompleted: true,
+        summary: 'Successfully entered Acme Corp and saved the invoice.',
+        remainingGaps: [],
+      }),
+    ];
+
+    const fakeGemini = {
+      checkStatus: vi.fn(async () => ({
+        state: 'connected' as const,
+        tabId: 90,
+        url: 'https://gemini.google.com/app',
+        title: 'Google Gemini',
+        authenticated: true,
+        interfaceReady: true,
+        isGenerating: false,
+        messageCount: 0,
+        lastCheckedAt: Date.now(),
+      })),
+      sendPrompt: vi.fn(async () => {
+        const text = responses[step] ?? responses[responses.length - 1]!;
+        step++;
+        return {
+          text,
+          responseIndex: step,
+          conversationUrl: 'https://gemini.google.com/app',
+          completedAt: Date.now(),
+          durationMs: 25,
+          tabId: 90,
+        };
+      }),
+      cancelPrompt: vi.fn(async () => true),
+      openOrFocusGeminiTab: vi.fn(),
+      listGeminiTabs: vi.fn(async () => []),
+      findGeminiTab: vi.fn(async () => null),
+      startNewChat: vi.fn(async () => true),
+    } as unknown as GeminiWebBridge;
+
+    const engine = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+
+    await engine.startTask({ objective: 'Enter Acme Corp and save entry', targetTabId: 50 });
+
+    await vi.waitFor(
+      () => {
+        expect(engine.getState()?.status).toBe('completed');
+      },
+      { timeout: 5000 }
+    );
+
+    const finalState = engine.getState()!;
+    expect(finalState.plan?.tasks.every((t) => t.status === 'completed')).toBe(true);
+    expect(finalState.totalActionsExecuted).toBe(2);
+    expect((doc.querySelector('#result') as HTMLElement).textContent).toBe(
+      'Saved invoice for Acme Corp'
+    );
+    expect(finalState.finalSummary).toContain('Acme Corp');
+  });
+
+  it('recovers from ELEMENT_NOT_FOUND, supports approval gate, and pauses on service worker restart', async () => {
+    const doc = makeSimulatedPage();
+    const contentCtrl = createContentController(doc, 'http://127.0.0.1:4100/invoice');
+    const tabCtrl = new BrowserTabController();
+
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockResolvedValue(
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true, status: 'complete' } as chrome.tabs.Tab
+    );
+    vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, msg) => {
+      return contentCtrl.handleMessage(msg);
+    });
+
+    let callIdx = 0;
+    const scripted = [
+      // Plan
+      JSON.stringify({
+        objective: 'Recover missing element then finish',
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Click Save button',
+            priority: 'high',
+            dependencies: [],
+            executionMethod: 'browser_action',
+            completionCriteria: 'Button clicked',
+          },
+        ],
+      }),
+      // First attempt targets non-existent button -> triggers ELEMENT_NOT_FOUND -> recovery
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'click',
+        target: { text: 'NonExistentButton' },
+        rationale: 'Try missing locator',
+        expectedOutcome: 'Click',
+      }),
+      // Second attempt after recovery feedback picks real Save Entry button with explicit approval flag
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'click',
+        target: { text: 'Save Entry' },
+        rationale: 'Use verified Save Entry button',
+        expectedOutcome: 'Result updated',
+        requiresApproval: true,
+      }),
+      // Complete
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'complete_task',
+        rationale: 'Clicked Save Entry',
+        expectedOutcome: 'Done',
+      }),
+      // Verify
+      JSON.stringify({
+        objectiveCompleted: true,
+        summary: 'Recovered and completed with approval.',
+        remainingGaps: [],
+      }),
+    ];
+
+    const fakeGemini = {
+      checkStatus: vi.fn(async () => ({
+        state: 'connected' as const,
+        tabId: 90,
+        url: 'https://gemini.google.com/app',
+        title: 'Google Gemini',
+        authenticated: true,
+        interfaceReady: true,
+        isGenerating: false,
+        messageCount: 0,
+        lastCheckedAt: Date.now(),
+      })),
+      sendPrompt: vi.fn(async () => {
+        const text = scripted[callIdx] ?? scripted[scripted.length - 1]!;
+        callIdx++;
+        return {
+          text,
+          responseIndex: callIdx,
+          conversationUrl: 'https://gemini.google.com/app',
+          completedAt: Date.now(),
+          durationMs: 10,
+          tabId: 90,
+        };
+      }),
+      cancelPrompt: vi.fn(async () => true),
+    } as unknown as GeminiWebBridge;
+
+    const engine = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+
+    await engine.startTask({ objective: 'Recover missing element then finish', targetTabId: 50 });
+
+    // Wait until approval gate triggers after recovery succeeds
+    await vi.waitFor(
+      () => {
+        expect(engine.getState()?.status).toBe('waiting_approval');
+      },
+      { timeout: 6000 }
+    );
+
+    expect(engine.getState()?.recoveryNotes.length).toBeGreaterThan(0);
+    await engine.resolveApproval(true);
+
+    await vi.waitFor(
+      () => {
+        expect(engine.getState()?.status).toBe('completed');
+      },
+      { timeout: 5000 }
+    );
+
+    // Test service worker restart reconciliation with an interrupted running session
+    const interrupted = structuredClone(engine.getState()!);
+    interrupted.status = 'running';
+    await saveAutonomousState(interrupted);
+
+    const freshEngineAfterRestart = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+    const reconciled = await freshEngineAfterRestart.hydrateOrReconcile();
+    expect(reconciled?.status).toBe('paused_ambiguous');
+    expect(reconciled?.blockerReason).toMatch(/restarted/i);
+  });
+});

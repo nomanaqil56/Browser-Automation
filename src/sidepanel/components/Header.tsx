@@ -1,13 +1,26 @@
-import { Plus, Settings, Terminal, Wifi, WifiOff, AlertTriangle, Loader2 } from 'lucide-react';
-import type { ConnectionStatusInfo } from '@/shared/types';
+import {
+  AlertTriangle,
+  Bot,
+  Loader2,
+  OctagonX,
+  Plus,
+  Settings,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import type { AgentSessionStatus, ConnectionStatusInfo } from '@/shared/types';
+
+export type SidePanelTabId = 'dashboard' | 'agentmd' | 'chat' | 'workspace' | 'history' | 'settings';
 
 interface HeaderProps {
   connectionStatus: ConnectionStatusInfo;
-  activeTab: 'dashboard' | 'chat' | 'workspace' | 'history' | 'settings';
-  onSelectTab: (tab: HeaderProps['activeTab']) => void;
+  agentStatus: AgentSessionStatus | null;
+  activeTab: SidePanelTabId;
+  onSelectTab: (tab: SidePanelTabId) => void;
   onNewConversation: () => void;
   onOpenSettings: () => void;
   onRetestConnection: () => void;
+  onEmergencyStop: () => void;
   theme: 'dark' | 'light';
 }
 
@@ -31,7 +44,7 @@ function getStatusBadge(status: ConnectionStatusInfo): {
       };
     case 'auth_failed':
       return {
-        label: 'Auth Failed',
+        label: 'Sign In Needed',
         classes: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
         Icon: AlertTriangle,
       };
@@ -43,7 +56,7 @@ function getStatusBadge(status: ConnectionStatusInfo): {
       };
     case 'request_failed':
       return {
-        label: 'Failed',
+        label: 'Unavailable',
         classes: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
         Icon: WifiOff,
       };
@@ -59,23 +72,40 @@ function getStatusBadge(status: ConnectionStatusInfo): {
 
 export function Header({
   connectionStatus,
+  agentStatus,
   activeTab,
   onSelectTab,
   onNewConversation,
   onOpenSettings,
   onRetestConnection,
+  onEmergencyStop,
   theme,
 }: HeaderProps) {
   const badge = getStatusBadge(connectionStatus);
   const StatusIcon = badge.Icon;
   const isDark = theme === 'dark';
 
-  const navItems: Array<{ id: HeaderProps['activeTab']; label: string }> = [
+  const isAgentActive =
+    agentStatus === 'running' ||
+    agentStatus === 'planning' ||
+    agentStatus === 'recovering' ||
+    agentStatus === 'waiting_approval' ||
+    agentStatus === 'waiting_context_preview';
+
+  const navItems: Array<{ id: SidePanelTabId; label: string }> = [
     { id: 'dashboard', label: 'Dashboard' },
+    { id: 'agentmd', label: 'agent.md' },
     { id: 'chat', label: 'Chat' },
     { id: 'workspace', label: 'Code' },
     { id: 'history', label: 'History' },
   ];
+
+  const modeLabel =
+    connectionStatus.mode === 'gemini_web'
+      ? 'Gemini Web'
+      : connectionStatus.mode === 'local'
+        ? 'Local LM Studio'
+        : 'Cloud AI';
 
   return (
     <header
@@ -86,7 +116,7 @@ export function Header({
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-400">
-            <Terminal className="h-4 w-4" />
+            <Bot className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <h1
@@ -94,16 +124,31 @@ export function Header({
                 isDark ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              CODEPILOT AI
+              BROWSER-AUTOMATION
             </h1>
             <p className="text-[10px] text-slate-400 truncate">
-              {connectionStatus.mode === 'local' ? 'Local LM Studio' : 'Cloud AI'}
-              {connectionStatus.model ? ` · ${connectionStatus.model}` : ''}
+              {modeLabel}
+              {connectionStatus.model && connectionStatus.mode !== 'gemini_web'
+                ? ` · ${connectionStatus.model}`
+                : ' · Autonomous Agent'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {isAgentActive && (
+            <button
+              type="button"
+              onClick={onEmergencyStop}
+              title="Emergency Stop Agent"
+              aria-label="Emergency Stop"
+              className="inline-flex items-center gap-1 rounded-full border border-rose-500/60 bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+            >
+              <OctagonX className="h-3 w-3" />
+              <span>Stop</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onRetestConnection}
@@ -157,7 +202,7 @@ export function Header({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={`flex-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors truncate ${
                 active
                   ? isDark
                     ? 'bg-slate-800 text-sky-400 border border-slate-700'

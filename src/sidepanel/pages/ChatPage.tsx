@@ -63,10 +63,10 @@ export function ChatPage({
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {messages.length === 0 && (
           <div className="rounded-lg border border-dashed border-slate-700/70 p-4 text-center text-xs text-slate-400 space-y-1">
-            <p className="font-medium text-slate-300">Start a conversation with CodePilot AI</p>
+            <p className="font-medium text-slate-300">Start a conversation with Browser-Automation</p>
             <p>
-              Ask about algorithms, edge cases, complexity, or use Dashboard actions to solve and debug
-              the active problem.
+              Ask about workflows, algorithms, edge cases, or use Dashboard actions to run autonomous
+              tasks and debug code.
             </p>
           </div>
         )}
@@ -90,7 +90,7 @@ export function ChatPage({
             >
               <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
                 <span className="font-semibold uppercase tracking-wide">
-                  {isUser ? 'You' : 'CodePilot AI'}
+                  {isUser ? 'You' : 'Agent AI'}
                   {msg.actionType && msg.actionType !== 'chat' ? ` · ${msg.actionType}` : ''}
                 </span>
                 <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
@@ -220,7 +220,7 @@ export function ChatPage({
                 void handleSubmit();
               }
             }}
-            placeholder="Ask CodePilot AI about the problem, algorithm, or edge cases..."
+            placeholder="Ask Browser-Automation AI about the task, code, or edge cases..."
             className={`flex-1 resize-none rounded-lg border px-2.5 py-1.5 text-xs outline-none ${
               isDark
                 ? 'border-slate-700 bg-slate-900 text-slate-100 focus:border-sky-500'

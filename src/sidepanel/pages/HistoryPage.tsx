@@ -1,7 +1,8 @@
-import { Clock, Code2, ExternalLink, MessageSquare, Trash2 } from 'lucide-react';
-import type { ConversationSession, ExtractedProblem } from '@/shared/types';
+import { Bot, Clock, Code2, ExternalLink, MessageSquare, Trash2 } from 'lucide-react';
+import type { AutonomousSessionState, ConversationSession, ExtractedProblem } from '@/shared/types';
 
 interface HistoryPageProps {
+  agentHistory: AutonomousSessionState[];
   sessions: ConversationSession[];
   activeSessionId: string | null;
   recentProblems: ExtractedProblem[];
@@ -12,6 +13,7 @@ interface HistoryPageProps {
 }
 
 export function HistoryPage({
+  agentHistory,
   sessions,
   activeSessionId,
   recentProblems,
@@ -24,6 +26,48 @@ export function HistoryPage({
 
   return (
     <div className="space-y-4 p-3">
+      <section className="space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Autonomous Agent Runs ({agentHistory.length})
+        </h2>
+        {agentHistory.length === 0 ? (
+          <p className="text-xs text-slate-400">No autonomous workflow runs recorded yet.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {agentHistory.map((run) => {
+              const total = run.plan?.tasks.length ?? 0;
+              const done =
+                run.plan?.tasks.filter((t) => t.status === 'completed').length ?? 0;
+              return (
+                <div
+                  key={run.sessionId}
+                  className={`rounded-lg border p-2.5 text-xs ${
+                    isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-medium truncate">
+                      <Bot className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                      <span className="truncate">{run.objective}</span>
+                    </span>
+                    <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      {run.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-400">
+                    <span>
+                      Tasks: {done}/{total}
+                    </span>
+                    <span>Actions: {run.totalActionsExecuted}</span>
+                    <span>{new Date(run.updatedAt).toLocaleString()}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">

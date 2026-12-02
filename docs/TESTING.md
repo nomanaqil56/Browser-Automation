@@ -1,38 +1,38 @@
-# CodePilot AI — Testing Guide
+# Browser-Automation — Testing Guide
 
-## Test Layers
+## 1. Unit Tests (`tests/unit/`)
 
-### 1. Unit Tests (`tests/unit/`)
 Run with:
+
 ```bash
 npm run test
 ```
-Covers:
-- `problem-parser.test.ts`: GUVI CodeKata HTML extraction, missing-section warnings, execution output classification, Generic adapter fallback, and problem validation.
-- `language-detection.test.ts`: Normalization across `C`, `C++`, `Java`, `Python`, `JavaScript`, GUVI `#editorModeSelectDesktop`, SlimSelect fallback, and `#ide-language-select`.
-- `response-parser.test.ts`: `<think>` tag stripping, fenced JSON extraction, balanced JSON scanning, controlled code-block recovery, explanation & debug validation.
-- `storage.test.ts`: Settings sanitization, API key redaction on export, recent problem deduplication, session restoration, and Markdown/JSON history export.
-- `editor-adapters.test.ts`: Ace, Monaco, CodeMirror 5/6, and Textarea adapters, plus strict verification that `readOnly`, `disabled`, and `onpaste` protections are never bypassed and `userConfirmed: true` is enforced.
-- `complexity-analyzer.test.ts` / `errors-validators.test.ts`: Static loop complexity estimation, constraint warnings, typed message validation, and user-friendly error formatting.
 
-### 2. Integration Tests (`tests/integration/`)
+Suites:
+- `agent-md-parser.test.ts`: Default `agent.md` parsing, custom section overrides, missing section warnings, and immutable safety boundary enforcement.
+- `planner.test.ts`: Phase A–C plan JSON parsing, dependency satisfaction, priority ordering, completion checks, and cycle detection.
+- `action-validator-guardrails.test.ts`: Action schema validation, blocked origin protection, GUVI/assessment submission blocks, approval gates, loop & oscillation detection, execution limits, and recovery plan classification.
+- `browser-controller.test.ts`: Semantic element resolution (`accessibleName`, `label`, `role`, `text`), DOM action verification (`type`, `select_option`, `click`, `wait_for_element`), password field protection, and GUVI practice vs. restricted assessment detection.
+- `problem-parser.test.ts`, `language-detection.test.ts`, `editor-adapters.test.ts`, `response-parser.test.ts`, `storage.test.ts`, `errors-validators.test.ts`: Core coding intelligence, GUVI extraction, editor restriction enforcement, storage persistence, and error serialization.
+
+## 2. Integration Tests (`tests/integration/`)
+
 Run as part of `npm run test`:
-- `ai-provider.test.ts`: Uses a real local HTTP `127.0.0.1` OpenAI-compatible server to test `LocalAIProvider`, `CloudAIProvider`, `AIClient` SSE streaming, request cancellation (`AbortController`), auth failure handling, unreachable server handling, and all 5 languages.
-- `message-routing.test.ts`: Verifies `BackgroundMessageRouter` <-> `createContentController` <-> `GuviCodeKataAdapter` <-> local OpenAI HTTP server end-to-end.
-- `sidepanel-ui.test.tsx`: Verifies the React Side Panel UI (`<App />`) wired through `BackgroundMessageRouter` and `chrome.storage`.
+- `gemini-content.test.ts`: Exercises `createGeminiContentController` against Gemini DOM states (connected, `unauthenticated` ServiceLogin, `blocked_captcha`, `ui_changed`), `MutationObserver` streaming completion, chrome stripping, and mid-generation auth expiry.
+- `execution-engine.test.ts`: Exercises `AutonomousExecutionEngine` through multi-step Observe-Think-Validate-Act-Verify loops, `ELEMENT_NOT_FOUND` recovery, approval gates, and MV3 restart reconciliation (`paused_ambiguous`).
+- `ai-provider.test.ts`, `message-routing.test.ts`, `sidepanel-ui.test.tsx`: Verifies OpenAI-compatible local/cloud providers, background/content routing, `agent.md` editing, Gemini status UI, and GUVI workflows.
 
-### 3. End-to-End Browser Extension Tests (`tests/e2e/extension.spec.ts`)
-Build first, then run:
+## 3. Real Browser E2E Tests (`tests/e2e/extension.spec.ts`)
+
+Build first, then execute:
+
 ```bash
 npm run build
+npm run verify:dist
 npm run test:e2e
 ```
-Launches Playwright Chromium with `--load-extension=dist` and verifies:
-- MV3 service worker registration & Side Panel loading with zero console/page errors.
-- Real Monaco Editor rendering inside the Chrome Extension Side Panel.
-- Settings persistence across reload.
-- Real-time model discovery and streaming responses against a local HTTP OpenAI-compatible server.
-- Live navigation to `https://www.guvi.in/code-kata/odd-or-even-sum/`, problem extraction, Python language detection, Ace Editor detection, explicit user-triggered insertion into GUVI's live Ace Editor, Explain/Chat/Debug flows, and navigation to `https://www.guvi.in/code-kata/palindrome-check/`.
-- Honest `Disconnected` error state when local AI server is unreachable.
 
-> **Testing Policy:** Automated E2E tests target only publicly accessible practice problems and never touch restricted or graded assessments.
+Launches Chromium with `--load-extension=dist` and verifies:
+1. **Full Autonomous Workflow via Gemini Web DOM + Target Web App:** `agent.md` editing/persistence, Gemini Web session connection, multi-step planning, text input, intentional missing-element error recovery, user approval gate, verified DOM action completion, reload persistence, and run history recording.
+2. **Live GUVI CodeKata Integration:** Honest `No Open Gemini Tab` reporting, optional Local AI configuration, live problem reading on `odd-or-even-sum` and `palindrome-check`, Monaco Workspace rendering, Ace editor code insertion, and debugging.
+3. **Live Gemini Sign-In Detection & Emergency Stop:** Opens real `https://gemini.google.com/app` in an unauthenticated profile to verify honest `Gemini Sign-In Required` detection, and verifies active task interruption via the **Emergency Stop** control.

@@ -1,56 +1,41 @@
-# CodePilot AI — AI Configuration Guide
+# Browser-Automation — AI Configuration Guide
 
-## 1. Local AI via LM Studio
+## 1. Gemini Web Session (Primary Default Mode)
 
-CodePilot AI connects to any local OpenAI-compatible server, targeting **LM Studio** by default.
+By default (`ai.mode: "gemini_web"`), **Browser-Automation** delegates planning, step selection, error recovery analysis, and coding tasks to your **existing free Gemini browser login** at `https://gemini.google.com`.
 
-### Default Configuration
-- **Base Endpoint:** `http://127.0.0.1:1234/v1`
-- **API Key:** Optional (leave empty unless you enabled auth)
-- **Temperature:** `0.2` (recommended for deterministic code generation)
-- **Max Tokens:** `2048`
-- **Timeout:** `60000` ms
+### Requirements & Guarantees
+- **No Paid API Subscription or API Key Required:** Uses the normal Gemini website UI in an open Chrome tab.
+- **No Credential or Cookie Extraction:** The extension never reads cookies, saved passwords, or Google session tokens.
+- **Honest Status Detection:** Click **Verify** on the Dashboard (or the header status pill) to check live status:
+  - `Connected` (`Gemini Web Session Ready`) — Composer and send controls verified, no sign-in barrier active.
+  - `Sign In Needed` (`unauthenticated`) — Gemini shows `Sign in` or redirected to Google Sign-In.
+  - `Disconnected` (`tab_not_found`) — No `gemini.google.com` tab is currently open.
+  - `Unavailable` (`ui_changed` / `blocked_captcha` / `rate_limited`) — Gemini selectors changed, CAPTCHA verification appeared, or a usage limit banner is visible.
 
-### Setting Up LM Studio
-1. Open **LM Studio** (`C:\Program Files\LM Studio\LM Studio.exe`).
-2. Load or ensure your preferred coding model is available (for example `Qwen2.5-Coder-7B-Instruct` or `Qwen3.5-9B`).
-3. Navigate to the **Developer / Local Server** tab and click **Start Server** on port `1234`.
-   - Note: Even if **CORS** is `false` in LM Studio (`http-server-config.json`), CodePilot AI declares `http://127.0.0.1/*` and `http://localhost/*` in `host_permissions` and executes requests from the extension context so local inference works without CORS failures.
-4. In CodePilot AI **Settings -> AI -> Local AI**:
-   - Click **Discover Models** to fetch available models from `/v1/models`.
-   - Choose your model from the dropdown (or enter its model identifier).
-   - Click **Save & Test AI Connection**.
-   - Verify the header badge updates to **Connected**.
+### Configuration (`Settings -> AI -> Gemini Web`)
+- **Preferred Gemini Tab:** Auto-detect any open `gemini.google.com` tab or pin a specific tab ID.
+- **Auto-open Gemini Tab:** Automatically opens `https://gemini.google.com/app` when starting an autonomous task if no Gemini tab exists.
+- **Start Fresh Gemini Chat Per Task:** Clicks **New chat** before sending the planning prompt for a new task.
+- **Response Timeout:** Maximum wait duration for Gemini generation before triggering timeout recovery.
 
-### Reasoning Models (`<think>` Tags)
-Models such as DeepSeek-R1 or Qwen thinking variants may emit `<think>...</think>` blocks before their response. CodePilot AI's `response-parser.ts` strips `<think>` blocks automatically before validating structured solution, explanation, and debug JSON payloads.
-
----
-
-## 2. Cloud AI Providers
-
-Switch to **Cloud AI Provider** in **Settings -> AI** to connect to OpenAI-compatible cloud APIs.
-
-### Built-in Presets
-- **OpenAI:** `https://api.openai.com/v1` (default model: `gpt-4o-mini`)
-- **OpenRouter:** `https://openrouter.ai/api/v1` (default model: `qwen/qwen-2.5-coder-32b-instruct`)
-- **Groq:** `https://api.groq.com/openai/v1` (default model: `llama-3.3-70b-versatile`)
-- **Together AI:** `https://api.together.xyz/v1` (default model: `Qwen/Qwen2.5-Coder-32B-Instruct`)
-- **Custom OpenAI-Compatible:** Any `/v1` OpenAI-compatible base URL.
-
-### API Key Security
-- API keys are stored solely in `chrome.storage.local` on the user's browser profile.
-- API keys are never embedded in source files, `manifest.json`, or content scripts.
-- Exporting settings via **Settings -> Storage -> Export Settings** automatically replaces keys with `"[REDACTED]"`.
+### Privacy Controls (`Settings -> Privacy`)
+- **Page Context Sharing Policy:**
+  - `Minimal Context Only` (default): Sends only bounded page summary, headings, interactive element descriptors, and current task info (`maxContextChars`).
+  - `Ask & Preview Locally Before Sending`: Pauses before every Gemini request so you can inspect the exact prompt text and approve or cancel.
+  - `Standard Task Summary`: Sends standard task context up to `maxContextChars`.
+- **Cloud Transmission Notice:** Content approved or sent to Gemini Web is transmitted to Google under your logged-in Google account.
 
 ---
 
-## 3. Connection States
+## 2. Optional Local AI via LM Studio
 
-CodePilot AI never displays a simulated `Connected` status. Possible states:
-- **Connected:** `/v1/models` succeeded and the configured model is available (or models exist to select).
-- **Connecting:** Connection test in progress.
-- **Disconnected:** Server unreachable / connection refused.
-- **Auth Failed:** HTTP `401`/`403` or missing required Cloud API key.
-- **No Model (`model_unavailable`):** Server reachable, but no models are loaded or the configured model ID was not found.
-- **Failed (`request_failed`):** Unexpected HTTP or endpoint error.
+Switch to **Local AI** in **Settings -> AI** to use an offline OpenAI-compatible local server (default `http://127.0.0.1:1234/v1`):
+1. Start **LM Studio** local server on port `1234` with a loaded model.
+2. Click **Discover Models**, choose a model, and click **Save & Test AI Connection**.
+
+---
+
+## 3. Optional Cloud OpenAI-Compatible APIs
+
+Switch to **Cloud API** in **Settings -> AI** for OpenAI, OpenRouter, Groq, Together AI, or custom `/v1` endpoints. API keys are stored only in `chrome.storage.local` and redacted (`"[REDACTED]"`) on settings export.

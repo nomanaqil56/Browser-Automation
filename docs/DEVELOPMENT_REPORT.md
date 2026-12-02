@@ -71,3 +71,19 @@ Because LM Studio defaults to `"cors": false`, browser extension pages making di
   - Documentation written in `README.md` and `docs/{ARCHITECTURE,DEVELOPMENT,TESTING,AI_CONFIGURATION,GUVI_INTEGRATION,DEVELOPMENT_REPORT}.md`.
 - **Note on Live Host LM Studio Verification:** LM Studio binary and GGUF models (`Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf`, `Qwen3.5-9B-Q4_K_M.gguf`, `DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf`) were verified present on disk, while LM Studio's GUI/service was not active in the non-interactive session (`127.0.0.1:1234` offline). Local OpenAI-compatible HTTP transport, model discovery, SSE streaming, cancellation, and offline error reporting were verified end-to-end against a real local `127.0.0.1` HTTP server in Chromium and Vitest.
 
+---
+
+## 5. Browser-Automation Autonomous Agent Upgrade (2026-12-02)
+
+### Live Gemini Web DOM Inspection Findings (`https://gemini.google.com/app`)
+- **Composer:** `<rich-textarea>` containing `<div class="ql-editor ..." role="textbox" aria-label="Enter a prompt for Gemini" contenteditable="true">` alongside a hidden `.ql-clipboard` element that must be excluded when locating the composer.
+- **Input Controls:** When empty (`ql-blank`), Gemini renders `input-area-v2` and the `Dictate` mic button (`button[aria-label*="Dictate" i]`); once text is entered, `button[aria-label="Send message"]` becomes active, and during generation a Stop control (`button[aria-label*="Stop" i]`) appears.
+- **Authentication Detection:** Google's One Google Bar renders `[data-ogsr-up]` even when signed out. Accurate authentication verification in `src/content/gemini-content.ts` checks for `a[href*="accounts.google.com/ServiceLogin"]`, visible `Sign in` CTAs, and `Google Account` profile indicators rather than `[data-ogsr-up]`.
+
+### Implemented Autonomous Subsystems
+- **Primary Instructions (`agent.md`, `src/agent/agent-md-parser.ts`, `src/sidepanel/pages/AgentMdPage.tsx`):** Structured Markdown parser with immutable safety boundary enforcement.
+- **Gemini Web Session Bridge (`src/content/gemini-content.ts`, `src/gemini/`):** Zero-cookie, UI-only communication using `MutationObserver` stabilization, trust-boundary prompt isolation (`<UNTRUSTED_PAGE_OBSERVATION>`), and strict JSON response parsers.
+- **Autonomous Execution Engine (`src/agent/`):** Dependency-validated task planner (`planner.ts`), origin/action validator (`action-validator.ts`), loop & limit guardrails (`safety-guardrails.ts`), failure classifier (`recovery-engine.ts`), and persistent Observe-Think-Validate-Act-Verify loop (`execution-engine.ts`) with startup reconciliation (`paused_ambiguous`), user approval gates, privacy context previews, pause/resume, and emergency stop.
+- **Semantic Browser Controller (`src/content/browser-controller.ts`, `src/browser/tab-controller.ts`):** Semantic locator resolution (`accessibleName`, `<label>`, `role`, `text`, `placeholder`, `testId`), `MutationObserver` element waits, GUVI practice vs. graded assessment restriction checks (`src/adapters/guvi/guvi-workflow.ts`), and `chrome.tabs` navigation coordination.
+
+

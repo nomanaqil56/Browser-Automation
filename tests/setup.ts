@@ -9,7 +9,7 @@ if (typeof globalThis.chrome === 'undefined') {
       id: 'test-extension-id',
       lastError: undefined,
       getURL: (p: string) => `chrome-extension://test-extension-id/${p.replace(/^\//, '')}`,
-      sendMessage: vi.fn(),
+      sendMessage: vi.fn(async () => ({ ok: true, data: null })),
       onMessage: {
         addListener: vi.fn(),
         removeListener: vi.fn(),
@@ -53,10 +53,22 @@ if (typeof globalThis.chrome === 'undefined') {
     },
     tabs: {
       query: vi.fn(async () => []),
+      get: vi.fn(async (tabId: number) => ({ id: tabId, url: 'https://example.com', title: 'Example', status: 'complete' })),
+      update: vi.fn(async (tabId: number, props: { url?: string }) => ({ id: tabId, url: props.url ?? 'https://example.com', status: 'complete' })),
+      create: vi.fn(async (props: { url?: string }) => ({ id: 999, url: props.url ?? 'https://gemini.google.com/app', active: true })),
+      captureVisibleTab: vi.fn(async () => ''),
       sendMessage: vi.fn(),
-      onUpdated: { addListener: vi.fn() },
-      onActivated: { addListener: vi.fn() },
-      onRemoved: { addListener: vi.fn() },
+      onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
+      onActivated: { addListener: vi.fn(), removeListener: vi.fn() },
+      onRemoved: { addListener: vi.fn(), removeListener: vi.fn() },
+    },
+    windows: {
+      update: vi.fn(async () => ({})),
+    },
+    alarms: {
+      create: vi.fn(),
+      clear: vi.fn(async () => true),
+      onAlarm: { addListener: vi.fn(), removeListener: vi.fn() },
     },
     sidePanel: {
       setPanelBehavior: vi.fn(async () => undefined),

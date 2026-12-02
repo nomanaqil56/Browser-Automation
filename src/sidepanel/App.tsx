@@ -1,18 +1,17 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { requestOriginPermission } from '@/background/permissions';
-import { Header } from './components/Header';
+import { Header, type SidePanelTabId } from './components/Header';
 import { useExtensionState } from './hooks/useExtensionState';
+import { AgentMdPage } from './pages/AgentMdPage';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 
-type TabId = 'dashboard' | 'chat' | 'workspace' | 'history' | 'settings';
-
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [activeTab, setActiveTab] = useState<SidePanelTabId>('dashboard');
   const state = useExtensionState();
   const theme = state.settings.general.theme;
   const isDark = theme === 'dark';
@@ -64,6 +63,7 @@ export function App() {
     >
       <Header
         connectionStatus={state.connectionStatus}
+        agentStatus={state.agentState?.status ?? null}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onNewConversation={() => {
@@ -72,7 +72,11 @@ export function App() {
         onOpenSettings={() =>
           setActiveTab((prev) => (prev === 'settings' ? 'dashboard' : 'settings'))
         }
-        onRetestConnection={() => void state.testConnection()}
+        onRetestConnection={() => {
+          void state.testConnection();
+          void state.refreshGeminiStatus();
+        }}
+        onEmergencyStop={() => void state.stopAgent()}
         theme={theme}
       />
 
@@ -106,7 +110,7 @@ export function App() {
       <main className="flex-1 min-h-0 overflow-y-auto">
         {state.isInitializing ? (
           <div className="flex h-full items-center justify-center text-xs text-slate-400">
-            Loading CodePilot AI...
+            Loading Browser-Automation...
           </div>
         ) : (
           <>
@@ -117,8 +121,25 @@ export function App() {
                 selectedLanguage={selectedLanguage}
                 workspaceCode={workspaceCode}
                 connectionStatus={state.connectionStatus}
+                geminiStatus={state.geminiStatus}
+                browserTabs={state.browserTabs}
+                selectedTargetTabId={state.selectedTargetTabId}
+                agentState={state.agentState}
                 isReadingPage={state.isReadingPage}
                 isGenerating={state.isGenerating}
+                onSelectTargetTab={state.setSelectedTargetTabId}
+                onRefreshTabs={state.refreshBrowserTabs}
+                onCheckGemini={state.refreshGeminiStatus}
+                onOpenGeminiTab={state.openGeminiTab}
+                onOpenAgentMd={() => setActiveTab('agentmd')}
+                onStartAgentTask={state.startAgentTask}
+                onPauseAgent={state.pauseAgent}
+                onResumeAgent={state.resumeAgent}
+                onStopAgent={state.stopAgent}
+                onRetryAgent={state.retryAgent}
+                onClearAgentSession={state.clearAgentSession}
+                onResolveApproval={state.resolveAgentApproval}
+                onResolveContextPreview={state.resolveAgentContextPreview}
                 onReadProblem={async () => {
                   await state.refreshPageContext(true);
                 }}
@@ -145,6 +166,16 @@ export function App() {
                 onTestConnection={async () => {
                   await state.testConnection();
                 }}
+                theme={theme}
+              />
+            )}
+
+            {activeTab === 'agentmd' && (
+              <AgentMdPage
+                markdown={state.agentMd}
+                parsed={state.parsedAgentMd}
+                onSaveMarkdown={state.saveAgentMdText}
+                onResetDefault={state.resetDefaultAgentMd}
                 theme={theme}
               />
             )}
@@ -194,6 +225,7 @@ export function App() {
 
             {activeTab === 'history' && (
               <HistoryPage
+                agentHistory={state.agentHistory}
                 sessions={state.sessions}
                 activeSessionId={activeSession?.id ?? null}
                 recentProblems={state.recentProblems}
@@ -214,11 +246,15 @@ export function App() {
               <SettingsPage
                 settings={state.settings}
                 connectionStatus={state.connectionStatus}
+                geminiStatus={state.geminiStatus}
+                browserTabs={state.browserTabs}
                 pageContext={state.pageContext}
                 sessions={state.sessions}
                 recentProblemCount={state.recentProblems.length}
+                localAgentLogs={state.localAgentLogs}
                 onSaveSettings={state.updateSettingsAndSave}
                 onDiscoverModels={state.discoverModels}
+                onOpenGeminiTab={state.openGeminiTab}
                 onClearHistory={state.clearHistory}
                 theme={theme}
               />

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_AGENT_MD, parseAgentMarkdown } from '@/agent/agent-md-parser';
 import { DEFAULT_SETTINGS } from '@/shared/constants';
 import { formatUserFriendlyError, serializeError } from '@/shared/errors';
 import type {
   AIModelInfo,
   AIRequestPayload,
+  ActivityLogEntry,
+  AgentInstructions,
+  AutonomousSessionState,
+  BrowserTabInfo,
   ChatMessage,
   ConnectionStatusInfo,
   ConversationSession,
@@ -12,12 +17,19 @@ import type {
   ExtensionMessage,
   ExtensionSettings,
   ExtractedProblem,
+  GeminiTabStatus,
   InsertCodeResult,
   MessageResponse,
   PageContextSnapshot,
   SolutionResponse,
   SupportedLanguage,
 } from '@/shared/types';
+import {
+  loadAgentMarkdown,
+  loadAutonomousHistory,
+  loadLocalAgentLogs,
+  saveAgentMarkdown,
+} from '@/storage/agent-storage';
 import { clearRecentProblems, loadRecentProblems, recordProblem } from '@/storage/history';
 import {
   appendMessage,
@@ -56,12 +68,23 @@ export function useExtensionState() {
   const [settings, setSettingsState] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatusInfo>({
     state: 'disconnected',
-    mode: 'local',
-    endpoint: DEFAULT_SETTINGS.ai.local.endpoint,
-    model: '',
+    mode: 'gemini_web',
+    endpoint: 'https://gemini.google.com/app',
+    model: 'Gemini Web Session',
     availableModels: [],
     lastCheckedAt: null,
   });
+  const [geminiStatus, setGeminiStatus] = useState<GeminiTabStatus | null>(null);
+  const [browserTabs, setBrowserTabs] = useState<BrowserTabInfo[]>([]);
+  const [selectedTargetTabId, setSelectedTargetTabId] = useState<number | null>(null);
+  const [agentState, setAgentState] = useState<AutonomousSessionState | null>(null);
+  const [agentHistory, setAgentHistory] = useState<AutonomousSessionState[]>([]);
+  const [localAgentLogs, setLocalAgentLogs] = useState<ActivityLogEntry[]>([]);
+  const [agentMd, setAgentMd] = useState<string>(DEFAULT_AGENT_MD);
+  const [parsedAgentMd, setParsedAgentMd] = useState<AgentInstructions>(() =>
+    parseAgentMarkdown(DEFAULT_AGENT_MD)
+  );
+
   const [pageContext, setPageContext] = useState<PageContextSnapshot | null>(null);
   const [sessions, setSessions] = useState<ConversationSession[]>([]);
   const [activeSession, setActiveSession] = useState<ConversationSession | null>(null);
@@ -78,6 +101,49 @@ export function useExtensionState() {
   const syncThemeClass = useCallback((theme: 'dark' | 'light') => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+  }, []);
+
+  const refreshBrowserTabs = useCallback(async () => {
+    try {
+      const tabs = await sendRuntimeMessage<BrowserTabInfo[]>({ type: 'BROWSER_LIST_TABS' });
+      if (Array.isArray(tabs)) {
+        setBrowserTabs(tabs);
+        setSelectedTargetTabId((prev) => {
+          if (prev !== null && tabs.some((t) => t.id === prev)) return prev;
+          const nonGemini = tabs.find((t) => !t.isGemini && t.active) ?? tabs.find((t) => !t.isGemini);
+          return nonGemini?.id ?? null;
+        });
+      }
+      return tabs;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const refreshGeminiStatus = useCallback(async () => {
+    try {
+      const status = await sendRuntimeMessage<GeminiTabStatus>({ type: 'GEMINI_CHECK_STATUS' });
+      setGeminiStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshAgentState = useCallback(async () => {
+    try {
+      const [state, hist, logs] = await Promise.all([
+        sendRuntimeMessage<AutonomousSessionState | null>({ type: 'AGENT_GET_STATE' }).catch(() => null),
+        loadAutonomousHistory().catch(() => []),
+        loadLocalAgentLogs().catch(() => []),
+      ]);
+      setAgentState(state);
+      setAgentHistory(hist);
+      setLocalAgentLogs(logs);
+      return state;
+    } catch {
+      return null;
     }
   }, []);
 
@@ -106,27 +172,33 @@ export function useExtensionState() {
     return found;
   }, [settings.general.defaultLanguage]);
 
-  const refreshPageContext = useCallback(async (forceRead = false) => {
+  const refreshPageContext = useCallback(async (forceRead = false, explicitTabId?: number) => {
     setIsReadingPage(true);
     try {
       const msgType = forceRead ? 'READ_PROBLEM' : 'GET_PAGE_CONTEXT';
-      const snapshot = await sendRuntimeMessage<PageContextSnapshot>({ type: msgType });
-      setPageContext(snapshot);
+      const tabId = explicitTabId ?? selectedTargetTabId ?? undefined;
+      const snapshot = await sendRuntimeMessage<PageContextSnapshot>({ type: msgType, tabId });
+      if (snapshot) {
+        setPageContext(snapshot);
+        if (snapshot.tabId) {
+          setSelectedTargetTabId(snapshot.tabId);
+        }
 
-      if (snapshot.problem) {
-        const updatedHistory = await recordProblem(snapshot.problem);
-        setRecentProblems(updatedHistory);
+        if (snapshot.problem) {
+          const updatedHistory = await recordProblem(snapshot.problem);
+          setRecentProblems(updatedHistory);
 
-        const lang = snapshot.detectedLanguage ?? snapshot.problem.detectedLanguage ?? settings.general.defaultLanguage;
-        const session = await getOrCreateSessionForProblem(snapshot.problem, lang);
-        const allSessions = await loadSessions();
-        setSessions(allSessions);
-        setActiveSession(session);
-      }
-      if (snapshot.error && forceRead) {
-        setErrorBanner(snapshot.error);
-      } else if (forceRead) {
-        setErrorBanner(null);
+          const lang = snapshot.detectedLanguage ?? snapshot.problem.detectedLanguage ?? settings.general.defaultLanguage;
+          const session = await getOrCreateSessionForProblem(snapshot.problem, lang);
+          const allSessions = await loadSessions();
+          setSessions(allSessions);
+          setActiveSession(session);
+        }
+        if (snapshot.error && forceRead) {
+          setErrorBanner(snapshot.error);
+        } else if (forceRead) {
+          setErrorBanner(null);
+        }
       }
       return snapshot;
     } catch (err) {
@@ -138,18 +210,22 @@ export function useExtensionState() {
     } finally {
       setIsReadingPage(false);
     }
-  }, [settings.general.defaultLanguage]);
+  }, [selectedTargetTabId, settings.general.defaultLanguage]);
 
   const testConnection = useCallback(async (overrideSettings?: ExtensionSettings) => {
     const activeSettings = overrideSettings ?? settings;
     const endpoint =
-      activeSettings.ai.mode === 'cloud'
-        ? activeSettings.ai.cloud.endpoint
-        : activeSettings.ai.local.endpoint;
+      activeSettings.ai.mode === 'gemini_web'
+        ? 'https://gemini.google.com/app'
+        : activeSettings.ai.mode === 'cloud'
+          ? activeSettings.ai.cloud.endpoint
+          : activeSettings.ai.local.endpoint;
     const model =
-      activeSettings.ai.mode === 'cloud'
-        ? activeSettings.ai.cloud.model
-        : activeSettings.ai.local.model;
+      activeSettings.ai.mode === 'gemini_web'
+        ? 'Gemini Web Session'
+        : activeSettings.ai.mode === 'cloud'
+          ? activeSettings.ai.cloud.model
+          : activeSettings.ai.local.model;
 
     setConnectionStatus((prev) => ({
       ...prev,
@@ -162,22 +238,26 @@ export function useExtensionState() {
 
     try {
       const status = await sendRuntimeMessage<ConnectionStatusInfo>({ type: 'AI_TEST_CONNECTION' });
-      setConnectionStatus(status);
+      if (status) {
+        setConnectionStatus(status);
+        if (status.geminiStatus) {
+          setGeminiStatus(status.geminiStatus);
+        }
 
-      // Auto-select discovered model if user hasn't picked one yet
-      if (status.state === 'connected' && status.model && !model.trim()) {
-        const nextSettings: ExtensionSettings = {
-          ...activeSettings,
-          ai: {
-            ...activeSettings.ai,
-            [activeSettings.ai.mode]: {
-              ...activeSettings.ai[activeSettings.ai.mode],
-              model: status.model,
+        if (activeSettings.ai.mode !== 'gemini_web' && status.state === 'connected' && status.model && !model.trim()) {
+          const nextSettings: ExtensionSettings = {
+            ...activeSettings,
+            ai: {
+              ...activeSettings.ai,
+              [activeSettings.ai.mode]: {
+                ...activeSettings.ai[activeSettings.ai.mode],
+                model: status.model,
+              },
             },
-          },
-        };
-        const saved = await saveSettings(nextSettings);
-        setSettingsState(saved);
+          };
+          const saved = await saveSettings(nextSettings);
+          setSettingsState(saved);
+        }
       }
       return status;
     } catch (err) {
@@ -200,36 +280,46 @@ export function useExtensionState() {
     const models = await sendRuntimeMessage<AIModelInfo[]>({ type: 'AI_LIST_MODELS' });
     setConnectionStatus((prev) => ({
       ...prev,
-      availableModels: models,
+      availableModels: models ?? [],
     }));
-    return models;
+    return models ?? [];
   }, []);
 
   useEffect(() => {
     let mounted = true;
     async function init() {
       try {
-        const loadedSettings = await loadSettings();
+        const [loadedSettings, loadedMd] = await Promise.all([
+          loadSettings(),
+          loadAgentMarkdown(),
+        ]);
         if (!mounted) return;
         setSettingsState(loadedSettings);
         syncThemeClass(loadedSettings.general.theme);
+        setAgentMd(loadedMd);
+        setParsedAgentMd(parseAgentMarkdown(loadedMd));
 
         await refreshSessionsAndHistory(undefined, loadedSettings.general.defaultLanguage);
         if (!mounted) return;
 
-        // Unblock UI immediately after fast storage hydration; probe tab & AI asynchronously
         setIsInitializing(false);
 
         try {
           const cachedStatus = await sendRuntimeMessage<ConnectionStatusInfo>({ type: 'CONNECTION_STATUS' });
-          if (mounted) setConnectionStatus(cachedStatus);
+          if (mounted && cachedStatus) {
+            setConnectionStatus(cachedStatus);
+            if (cachedStatus.geminiStatus) setGeminiStatus(cachedStatus.geminiStatus);
+          }
         } catch {
-          // Ignore on non-extension environment
+          // Ignore in isolated test contexts
         }
 
         void Promise.all([
           refreshPageContext(false),
           testConnection(loadedSettings),
+          refreshGeminiStatus(),
+          refreshBrowserTabs(),
+          refreshAgentState(),
         ]);
       } catch (err) {
         if (mounted) {
@@ -246,14 +336,25 @@ export function useExtensionState() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Listen for live DOM / navigation updates from content script & background
+  // Listen for live DOM, navigation, and Autonomous Agent updates from background
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
     const listener = (message: unknown) => {
       if (typeof message !== 'object' || message === null) return;
       const msg = message as { type?: string; payload?: Record<string, unknown> };
+      if (msg.type === 'AGENT_STATE_CHANGED' && msg.payload) {
+        const nextAgentState = msg.payload as unknown as AutonomousSessionState;
+        setAgentState(nextAgentState);
+        if (nextAgentState.status === 'completed' || nextAgentState.status === 'stopped') {
+          void loadAutonomousHistory().then(setAgentHistory).catch(() => undefined);
+          void loadLocalAgentLogs().then(setLocalAgentLogs).catch(() => undefined);
+        }
+        return;
+      }
+
       if (msg.type === 'PROBLEM_DETECTED' && msg.payload) {
         if (msg.payload.tabUpdated || msg.payload.tabActivated) {
+          void refreshBrowserTabs();
           if (settings.general.autoDetectOnNavigation) {
             void refreshPageContext(false);
           }
@@ -276,7 +377,7 @@ export function useExtensionState() {
     };
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [refreshPageContext, settings.general.autoDetectOnNavigation, settings.general.defaultLanguage]);
+  }, [refreshBrowserTabs, refreshPageContext, settings.general.autoDetectOnNavigation, settings.general.defaultLanguage]);
 
   const updateSettingsAndSave = useCallback(
     async (next: ExtensionSettings, retestAi = false) => {
@@ -293,6 +394,108 @@ export function useExtensionState() {
     [syncThemeClass, testConnection]
   );
 
+  // === AUTONOMOUS AGENT & GEMINI CONTROLS ===
+  const openGeminiTab = useCallback(async () => {
+    try {
+      await sendRuntimeMessage({ type: 'GEMINI_OPEN_TAB' });
+      await refreshBrowserTabs();
+      await refreshGeminiStatus();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, [refreshBrowserTabs, refreshGeminiStatus]);
+
+  const startAgentTask = useCallback(
+    async (params: { objective: string; startUrl?: string }) => {
+      setErrorBanner(null);
+      try {
+        const state = await sendRuntimeMessage<AutonomousSessionState>({
+          type: 'AGENT_START_TASK',
+          payload: {
+            objective: params.objective,
+            targetTabId: selectedTargetTabId,
+            geminiTabId: settings.ai.geminiWeb.preferredTabId,
+            startUrl: params.startUrl,
+          },
+        });
+        setAgentState(state);
+        return state;
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    },
+    [selectedTargetTabId, settings.ai.geminiWeb.preferredTabId]
+  );
+
+  const pauseAgent = useCallback(async () => {
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({ type: 'AGENT_PAUSE' });
+    setAgentState(state);
+  }, []);
+
+  const resumeAgent = useCallback(async () => {
+    setErrorBanner(null);
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({ type: 'AGENT_RESUME' });
+    setAgentState(state);
+  }, []);
+
+  const stopAgent = useCallback(async () => {
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({
+      type: 'AGENT_STOP',
+      payload: { reason: 'Emergency stop triggered from side panel.' },
+    });
+    setAgentState(state);
+    setStatusNotice('Emergency stop activated.');
+    setTimeout(() => setStatusNotice(null), 2500);
+  }, []);
+
+  const retryAgent = useCallback(async () => {
+    setErrorBanner(null);
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({ type: 'AGENT_RETRY' });
+    setAgentState(state);
+  }, []);
+
+  const clearAgentSession = useCallback(async () => {
+    await sendRuntimeMessage({ type: 'AGENT_CLEAR_SESSION' });
+    setAgentState(null);
+    setStatusNotice('Autonomous agent session cleared.');
+    setTimeout(() => setStatusNotice(null), 2500);
+  }, []);
+
+  const resolveAgentApproval = useCallback(async (approved: boolean) => {
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({
+      type: 'AGENT_RESOLVE_APPROVAL',
+      payload: { approved },
+    });
+    setAgentState(state);
+  }, []);
+
+  const resolveAgentContextPreview = useCallback(async (approved: boolean) => {
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({
+      type: 'AGENT_RESOLVE_CONTEXT_PREVIEW',
+      payload: { approved },
+    });
+    setAgentState(state);
+  }, []);
+
+  const saveAgentMdText = useCallback(async (markdown: string) => {
+    const saved = await saveAgentMarkdown(markdown);
+    setAgentMd(saved.markdown);
+    setParsedAgentMd(saved.parsed);
+    await sendRuntimeMessage({
+      type: 'AGENT_UPDATE_AGENT_MD',
+      payload: { markdown: saved.markdown },
+    }).catch(() => undefined);
+    setStatusNotice('agent.md saved and validated.');
+    setTimeout(() => setStatusNotice(null), 2500);
+    return saved;
+  }, []);
+
+  const resetDefaultAgentMd = useCallback(async () => {
+    return saveAgentMdText(DEFAULT_AGENT_MD);
+  }, [saveAgentMdText]);
+
+  // === EXISTING CODING / CHAT / WORKSPACE ACTIONS ===
   const startNewSession = useCallback(
     async (problemOverride?: ExtractedProblem | null) => {
       const problem = problemOverride === undefined ? pageContext?.problem ?? null : problemOverride;
@@ -463,7 +666,7 @@ export function useExtensionState() {
             role: m.role === 'user' ? 'user' : 'assistant',
             content: m.content,
           })),
-        stream: settings.general.streamResponses,
+        stream: settings.general.streamResponses && settings.ai.mode !== 'gemini_web',
       };
 
       const finishWithResult = async (result: {
@@ -529,7 +732,11 @@ export function useExtensionState() {
       };
 
       try {
-        if (typeof chrome !== 'undefined' && typeof chrome.runtime?.connect === 'function') {
+        if (
+          settings.ai.mode !== 'gemini_web' &&
+          typeof chrome !== 'undefined' &&
+          typeof chrome.runtime?.connect === 'function'
+        ) {
           return await new Promise<Record<string, unknown> | null>((resolve) => {
             let settled = false;
             let streamedText = '';
@@ -582,7 +789,6 @@ export function useExtensionState() {
           });
         }
 
-        // Fallback to single-shot message passing (used in test runners without chrome.runtime.connect)
         const result = await sendRuntimeMessage<Record<string, unknown>>({
           type: 'AI_REQUEST',
           payload,
@@ -598,7 +804,13 @@ export function useExtensionState() {
         setIsGenerating(false);
       }
     },
-    [activeSession, pageContext?.problem, settings.general.defaultLanguage, settings.general.streamResponses]
+    [
+      activeSession,
+      pageContext?.problem,
+      settings.ai.mode,
+      settings.general.defaultLanguage,
+      settings.general.streamResponses,
+    ]
   );
 
   const stopGeneration = useCallback(async () => {
@@ -621,7 +833,10 @@ export function useExtensionState() {
 
   const readCodeFromPageEditor = useCallback(async (): Promise<string | null> => {
     try {
-      const res = await sendRuntimeMessage<{ code: string | null }>({ type: 'GET_EDITOR_CONTENT' });
+      const res = await sendRuntimeMessage<{ code: string | null }>({
+        type: 'GET_EDITOR_CONTENT',
+        tabId: selectedTargetTabId ?? undefined,
+      });
       if (typeof res.code === 'string' && activeSession) {
         const updated = await updateWorkspaceCode(activeSession.id, res.code);
         setActiveSession(updated);
@@ -635,7 +850,7 @@ export function useExtensionState() {
       setErrorBanner(err instanceof Error ? err.message : String(err));
       return null;
     }
-  }, [activeSession]);
+  }, [activeSession, selectedTargetTabId]);
 
   const insertWorkspaceCodeToPage = useCallback(async (): Promise<InsertCodeResult | null> => {
     if (!activeSession || !activeSession.workspaceCode.trim()) {
@@ -645,6 +860,7 @@ export function useExtensionState() {
     try {
       const res = await sendRuntimeMessage<InsertCodeResult>({
         type: 'INSERT_CODE',
+        tabId: selectedTargetTabId ?? undefined,
         payload: {
           code: activeSession.workspaceCode,
           language: activeSession.selectedLanguage,
@@ -659,23 +875,33 @@ export function useExtensionState() {
       setErrorBanner(err instanceof Error ? err.message : String(err));
       return null;
     }
-  }, [activeSession]);
+  }, [activeSession, selectedTargetTabId]);
 
   const refreshExecutionOutput = useCallback(async () => {
     try {
       const output = await sendRuntimeMessage<PageContextSnapshot['executionOutput']>({
         type: 'GET_EXECUTION_OUTPUT',
+        tabId: selectedTargetTabId ?? undefined,
       });
       setPageContext((prev) => (prev ? { ...prev, executionOutput: output } : prev));
       return output;
     } catch {
       return null;
     }
-  }, []);
+  }, [selectedTargetTabId]);
 
   return {
     settings,
     connectionStatus,
+    geminiStatus,
+    browserTabs,
+    selectedTargetTabId,
+    setSelectedTargetTabId,
+    agentState,
+    agentHistory,
+    localAgentLogs,
+    agentMd,
+    parsedAgentMd,
     pageContext,
     sessions,
     activeSession,
@@ -688,6 +914,20 @@ export function useExtensionState() {
     setErrorBanner,
     setStatusNotice,
     refreshPageContext,
+    refreshBrowserTabs,
+    refreshGeminiStatus,
+    refreshAgentState,
+    openGeminiTab,
+    startAgentTask,
+    pauseAgent,
+    resumeAgent,
+    stopAgent,
+    retryAgent,
+    clearAgentSession,
+    resolveAgentApproval,
+    resolveAgentContextPreview,
+    saveAgentMdText,
+    resetDefaultAgentMd,
     testConnection,
     discoverModels,
     updateSettingsAndSave,
