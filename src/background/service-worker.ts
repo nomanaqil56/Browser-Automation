@@ -1,0 +1,66 @@
+import { removePageContext } from '@/storage/session-manager';
+import { BackgroundMessageRouter } from './message-router';
+
+const router = new BackgroundMessageRouter();
+
+async function configureSidePanelBehavior(): Promise<void> {
+  try {
+    if (chrome.sidePanel?.setPanelBehavior) {
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    }
+  } catch {
+    // Fallback handled by action.onClicked listener below
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void configureSidePanelBehavior();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void configureSidePanelBehavior();
+});
+
+void configureSidePanelBehavior();
+
+if (chrome.action?.onClicked) {
+  chrome.action.onClicked.addListener((tab) => {
+    if (typeof tab.windowId === 'number' && chrome.sidePanel?.open) {
+      void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
+    }
+  });
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  void router.handleMessage(message, sender).then(sendResponse);
+  return true;
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  router.handlePort(port);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void removePageContext(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url) {
+    void removePageContext(tabId);
+  }
+  if (changeInfo.url || changeInfo.status === 'complete') {
+    void chrome.runtime.sendMessage({
+      type: 'PROBLEM_DETECTED',
+      tabId,
+      payload: { tabUpdated: true, url: tab.url },
+    }).catch(() => undefined);
+  }
+});
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  void chrome.runtime.sendMessage({
+    type: 'PROBLEM_DETECTED',
+    tabId: activeInfo.tabId,
+    payload: { tabActivated: true },
+  }).catch(() => undefined);
+});
