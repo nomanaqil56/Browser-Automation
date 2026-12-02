@@ -54,6 +54,7 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'AGENT_GET_STATE',
   'AGENT_RESOLVE_APPROVAL',
   'AGENT_RESOLVE_CONTEXT_PREVIEW',
+  'AGENT_RESOLVE_PROVIDER_FALLBACK',
   'AGENT_UPDATE_AGENT_MD',
   'AGENT_GET_AGENT_MD',
   'AGENT_STATE_CHANGED',
@@ -61,6 +62,9 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
 
 export const VALID_BROWSER_ACTION_TYPES: ReadonlySet<BrowserActionType> = new Set<BrowserActionType>([
   'navigate',
+  'open_tab',
+  'switch_tab',
+  'close_tab',
   'click',
   'type',
   'press_key',
@@ -363,6 +367,9 @@ export function validateElementLocator(raw: unknown): ElementLocator | undefined
   if (typeof obj.domHint === 'string' && obj.domHint.trim()) {
     locator.domHint = obj.domHint.trim();
   }
+  if (typeof obj.containerHint === 'string' && obj.containerHint.trim()) {
+    locator.containerHint = obj.containerHint.trim();
+  }
   if (typeof obj.index === 'number' && Number.isInteger(obj.index) && obj.index >= 0) {
     locator.index = obj.index;
   }
@@ -406,6 +413,12 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
 
   const target = validateElementLocator(obj.target);
   const url = typeof obj.url === 'string' && obj.url.trim() ? obj.url.trim() : undefined;
+  const tabId =
+    typeof obj.tabId === 'number' && Number.isInteger(obj.tabId) && obj.tabId >= 0
+      ? obj.tabId
+      : undefined;
+  const tabTitle =
+    typeof obj.tabTitle === 'string' && obj.tabTitle.trim() ? obj.tabTitle.trim() : undefined;
   const text = typeof obj.text === 'string' ? obj.text : undefined;
   const key = typeof obj.key === 'string' && obj.key.trim() ? obj.key.trim() : undefined;
   const modifiers = Array.isArray(obj.modifiers)
@@ -435,8 +448,16 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
       ? obj.riskLevel
       : undefined;
 
-  if (type === 'navigate' && (!url || !isValidHttpUrl(url))) {
-    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Navigate action requires a valid http(s) URL.');
+  if ((type === 'navigate' || type === 'open_tab') && (!url || !isValidHttpUrl(url))) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', `${type} action requires a valid http(s) URL.`);
+  }
+
+  if (type === 'switch_tab' && tabId === undefined && !tabTitle && !url) {
+    throw new CodePilotError(
+      'AGENT',
+      'ACTION_REJECTED',
+      'switch_tab action requires tabId, tabTitle, or url.'
+    );
   }
 
   if ((type === 'click' || type === 'wait_for_element') && !target) {
@@ -466,6 +487,8 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
     rationale,
     target,
     url,
+    tabId,
+    tabTitle,
     text,
     key,
     modifiers,

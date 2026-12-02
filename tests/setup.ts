@@ -56,6 +56,7 @@ if (typeof globalThis.chrome === 'undefined') {
       get: vi.fn(async (tabId: number) => ({ id: tabId, url: 'https://example.com', title: 'Example', status: 'complete' })),
       update: vi.fn(async (tabId: number, props: { url?: string }) => ({ id: tabId, url: props.url ?? 'https://example.com', status: 'complete' })),
       create: vi.fn(async (props: { url?: string }) => ({ id: 999, url: props.url ?? 'https://gemini.google.com/app', active: true })),
+      remove: vi.fn(async () => undefined),
       captureVisibleTab: vi.fn(async () => ''),
       sendMessage: vi.fn(),
       onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },

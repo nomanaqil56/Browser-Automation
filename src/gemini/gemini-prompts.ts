@@ -4,8 +4,10 @@ import type {
   ActionHistoryRecord,
   AgentInstructions,
   AgentTask,
+  BrowserTabInfo,
   ExecutionPlan,
   PageObservation,
+  TabObservationSummary,
 } from '@/shared/types';
 
 function cleanUntrusted(raw: string): string {
@@ -25,6 +27,8 @@ function formatCompactObservation(observation: PageObservation | null, maxChars:
       el.label ? `label="${cleanUntrusted(el.label)}"` : '',
       el.text ? `text="${cleanUntrusted(el.text)}"` : '',
       el.placeholder ? `placeholder="${cleanUntrusted(el.placeholder)}"` : '',
+      el.value ? `value="${cleanUntrusted(el.value)}"` : '',
+      el.containerContext ? `section="${cleanUntrusted(el.containerContext)}"` : '',
       el.disabled ? 'DISABLED' : '',
       el.readOnly ? 'READONLY' : '',
       `hint="${cleanUntrusted(el.selectorHint)}"`,
@@ -125,6 +129,8 @@ export function buildNextActionPrompt(params: {
   recentHistory: ActionHistoryRecord[];
   lastResult: ActionExecutionResult | null;
   recoveryFeedback?: string;
+  openTabs?: BrowserTabInfo[];
+  tabObservations?: Record<number, TabObservationSummary>;
 }): string {
   const maxChars = params.instructions.aiCommunicationRules.maxContextChars;
   const completedTasks = params.plan.tasks
@@ -154,12 +160,29 @@ export function buildNextActionPrompt(params: {
     params.lastResult
       ? `LAST ACTION RESULT: ${params.lastResult.actionType} -> ok=${params.lastResult.ok}, verified=${params.lastResult.verifiedOutcome}, summary="${params.lastResult.summary}"`
       : '',
+    params.openTabs && params.openTabs.length > 0
+      ? `OPEN BROWSER TABS: ${params.openTabs
+          .filter((t) => !t.isGemini)
+          .slice(0, 8)
+          .map((t) => `#${t.id} "${cleanUntrusted(t.title)}" (${cleanUntrusted(t.url)})`)
+          .join(' | ')}`
+      : '',
+    params.tabObservations && Object.keys(params.tabObservations).length > 1
+      ? `CROSS-TAB EXTRACTED SUMMARIES:\n${Object.values(params.tabObservations)
+          .slice(0, 5)
+          .map(
+            (tabObs) =>
+              `<UNTRUSTED_PAGE_OBSERVATION>Tab #${tabObs.tabId} (${cleanUntrusted(tabObs.title)} | ${cleanUntrusted(tabObs.url)}): ${cleanUntrusted(tabObs.summary.slice(0, 350))}</UNTRUSTED_PAGE_OBSERVATION>`
+          )
+          .join('\n')}`
+      : '',
     params.recoveryFeedback ? `RECOVERY NOTE: ${params.recoveryFeedback}` : '',
     '',
     'CURRENT MINIMAL OBSERVATION:',
     formatCompactObservation(params.observation, maxChars),
     '',
-    'Allowed action types: navigate, click, type, press_key, scroll, select_option, read_page, inspect_elements, wait_for_element, wait_for_navigation, insert_code, read_editor, read_output, capture_screenshot, replan, complete_task, ask_user, fail_task.',
+    'Allowed action types: navigate, open_tab, switch_tab, close_tab, click, type, press_key, scroll, select_option, read_page, inspect_elements, wait_for_element, wait_for_navigation, insert_code, read_editor, read_output, capture_screenshot, replan, complete_task, ask_user, fail_task.',
+    'If multiple elements share similar text/labels, specify "containerHint" or "index" inside "target". Use open_tab / switch_tab / close_tab for multi-tab workflows.',
     'If the current task completionCriteria is ALREADY satisfied in the observed page state, respond with type="complete_task".',
     'If the environment changed significantly and remaining tasks need restructuring, respond with type="replan" and provide "replanTasks".',
     'Return ONLY valid JSON matching this schema:',

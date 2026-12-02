@@ -51,8 +51,10 @@ export class GeminiWebBridge {
     const tabs = rawTabs.filter((t) => isGeminiUrl(t.url));
     if (tabs.length === 0) return null;
 
-    // Prefer active tab in current window, otherwise most recent Gemini tab
-    return tabs.find((t) => t.active) ?? tabs[0] ?? null;
+    // Prefer non-Sign-In Gemini tabs (and active tab within that group) when multiple Gemini tabs exist
+    const nonSignInTabs = tabs.filter((t) => !/accounts\.google\.com/i.test(t.url ?? ''));
+    const pool = nonSignInTabs.length > 0 ? nonSignInTabs : tabs;
+    return pool.find((t) => t.active) ?? pool.find((t) => (t.url ?? '').includes('/app')) ?? pool[0] ?? null;
   }
 
   public async openOrFocusGeminiTab(preferredTabId?: number | null): Promise<chrome.tabs.Tab> {
@@ -138,49 +140,74 @@ export class GeminiWebBridge {
       };
     }
 
-    if (tab.url && /^https:\/\/accounts\.google\.com/i.test(tab.url)) {
-      return {
-        state: 'unauthenticated',
-        tabId: tab.id,
-        url: tab.url,
-        title: tab.title ?? 'Google Sign-In',
-        authenticated: false,
-        interfaceReady: false,
-        isGenerating: false,
-        messageCount: 0,
-        lastCheckedAt: Date.now(),
-        errorCode: 'GEMINI_AUTH_REQUIRED',
-        errorMessage: 'Gemini redirected to Google Sign-In. Please sign in to continue.',
-      };
+    const inspectSingleTab = async (candidate: chrome.tabs.Tab): Promise<GeminiTabStatus> => {
+      if (candidate.url && /^https:\/\/accounts\.google\.com/i.test(candidate.url)) {
+        return {
+          state: 'unauthenticated',
+          tabId: candidate.id ?? null,
+          url: candidate.url,
+          title: candidate.title ?? 'Google Sign-In',
+          authenticated: false,
+          interfaceReady: false,
+          isGenerating: false,
+          messageCount: 0,
+          lastCheckedAt: Date.now(),
+          errorCode: 'GEMINI_AUTH_REQUIRED',
+          errorMessage: 'Gemini redirected to Google Sign-In. Please sign in to continue.',
+        };
+      }
+
+      try {
+        const status = await this.sendToGeminiTab<GeminiTabStatus>(candidate.id!, {
+          type: 'GEMINI_CHECK_STATUS',
+        });
+        return {
+          ...status,
+          tabId: candidate.id!,
+          url: candidate.url ?? status.url,
+          title: candidate.title ?? status.title,
+        };
+      } catch (err) {
+        const serialized = serializeError(err, 'GEMINI');
+        return {
+          state: 'error',
+          tabId: candidate.id ?? null,
+          url: candidate.url ?? '',
+          title: candidate.title ?? 'Google Gemini',
+          authenticated: false,
+          interfaceReady: false,
+          isGenerating: false,
+          messageCount: 0,
+          lastCheckedAt: Date.now(),
+          errorCode: serialized.code,
+          errorMessage: serialized.message,
+        };
+      }
+    };
+
+    const primaryStatus = await inspectSingleTab(tab);
+    if (primaryStatus.authenticated && primaryStatus.interfaceReady) {
+      this.activeTabId = tab.id;
+      return primaryStatus;
     }
 
-    try {
-      const status = await this.sendToGeminiTab<GeminiTabStatus>(tab.id, {
-        type: 'GEMINI_CHECK_STATUS',
-      });
-      this.activeTabId = tab.id;
-      return {
-        ...status,
-        tabId: tab.id,
-        url: tab.url ?? status.url,
-        title: tab.title ?? status.title,
-      };
-    } catch (err) {
-      const serialized = serializeError(err, 'GEMINI');
-      return {
-        state: 'error',
-        tabId: tab.id,
-        url: tab.url ?? '',
-        title: tab.title ?? 'Google Gemini',
-        authenticated: false,
-        interfaceReady: false,
-        isGenerating: false,
-        messageCount: 0,
-        lastCheckedAt: Date.now(),
-        errorCode: serialized.code,
-        errorMessage: serialized.message,
-      };
+    // If no specific tab was pinned and multiple Gemini tabs exist, scan others for an authenticated session
+    if (typeof preferredTabId !== 'number') {
+      const allTabs = await this.listGeminiTabs();
+      for (const candidateInfo of allTabs) {
+        if (candidateInfo.id === tab.id) continue;
+        const rawCandidate = await chrome.tabs.get(candidateInfo.id).catch(() => null);
+        if (!rawCandidate || typeof rawCandidate.id !== 'number') continue;
+        const candidateStatus = await inspectSingleTab(rawCandidate);
+        if (candidateStatus.authenticated && candidateStatus.interfaceReady) {
+          this.activeTabId = candidateStatus.tabId;
+          return candidateStatus;
+        }
+      }
     }
+
+    this.activeTabId = primaryStatus.tabId;
+    return primaryStatus;
   }
 
   public async sendPrompt(params: {

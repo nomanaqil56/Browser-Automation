@@ -140,6 +140,7 @@ export function App() {
                 onClearAgentSession={state.clearAgentSession}
                 onResolveApproval={state.resolveAgentApproval}
                 onResolveContextPreview={state.resolveAgentContextPreview}
+                onResolveProviderFallback={state.resolveAgentProviderFallback}
                 onReadProblem={async () => {
                   await state.refreshPageContext(true);
                 }}

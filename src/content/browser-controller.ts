@@ -14,16 +14,82 @@ import type {
   ProposedAction,
 } from '@/shared/types';
 
+function getOwnerDocument(el: Element): Document {
+  return el.ownerDocument || document;
+}
+
+function getSearchRoot(el: Element): Document | ShadowRoot {
+  const root = el.getRootNode?.();
+  if (root && typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+    return root;
+  }
+  return getOwnerDocument(el);
+}
+
+/**
+ * Traverses Light DOM, open Shadow DOM roots, and accessible same-origin iframes
+ * while skipping restricted/cross-origin frames safely.
+ */
+export function querySelectorAllDeep(
+  doc: Document,
+  selector: string,
+  maxDepth = 4
+): Element[] {
+  const results: Element[] = [];
+  const seen = new Set<Element>();
+
+  const collectFromRoot = (root: Document | ShadowRoot, depth: number) => {
+    if (depth > maxDepth) return;
+    let matched: NodeListOf<Element>;
+    try {
+      matched = root.querySelectorAll(selector);
+    } catch {
+      return;
+    }
+    for (const el of matched) {
+      if (!seen.has(el)) {
+        seen.add(el);
+        results.push(el);
+      }
+    }
+
+    // Recurse into open Shadow DOM hosts and same-origin iframes within this root
+    const allElements = root.querySelectorAll('*');
+    for (const host of allElements) {
+      if (host.shadowRoot) {
+        collectFromRoot(host.shadowRoot, depth + 1);
+      }
+      if (host.tagName.toLowerCase() === 'iframe') {
+        try {
+          const frameDoc = (host as HTMLIFrameElement).contentDocument;
+          if (frameDoc) {
+            collectFromRoot(frameDoc, depth + 1);
+          }
+        } catch {
+          // Ignore cross-origin iframes safely
+        }
+      }
+    }
+  };
+
+  collectFromRoot(doc, 0);
+  return results;
+}
+
 function isElementVisible(el: Element | null): el is HTMLElement {
-  if (!el || !(el instanceof HTMLElement)) return false;
-  if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
-  const style = window.getComputedStyle(el);
+  if (!el) return false;
+  const win = el.ownerDocument?.defaultView ?? window;
+  const HtmlElCtor = (win as unknown as { HTMLElement?: typeof HTMLElement }).HTMLElement ?? HTMLElement;
+  if (!(el instanceof HTMLElement) && !(el instanceof HtmlElCtor)) return false;
+  const htmlEl = el as HTMLElement;
+  if (htmlEl.hidden || htmlEl.getAttribute('aria-hidden') === 'true') return false;
+  const style = win.getComputedStyle(htmlEl);
   if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
     return false;
   }
   const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
   if (!isJsdom) {
-    const rect = el.getBoundingClientRect();
+    const rect = htmlEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
   }
   return true;
@@ -34,18 +100,16 @@ function isElementInteractable(el: HTMLElement): { ok: boolean; reason?: string 
     return { ok: false, reason: 'Target element is not visible.' };
   }
   if (
-    (el instanceof HTMLButtonElement ||
-      el instanceof HTMLInputElement ||
-      el instanceof HTMLSelectElement ||
-      el instanceof HTMLTextAreaElement) &&
-    el.disabled
+    el.hasAttribute('disabled') ||
+    (el as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).disabled
   ) {
     return { ok: false, reason: 'Target element is disabled.' };
   }
   if (el.getAttribute('aria-disabled') === 'true') {
     return { ok: false, reason: 'Target element has aria-disabled="true".' };
   }
-  const style = window.getComputedStyle(el);
+  const win = el.ownerDocument?.defaultView ?? window;
+  const style = win.getComputedStyle(el);
   if (style.pointerEvents === 'none') {
     return { ok: false, reason: 'Target element has pointer-events: none.' };
   }
@@ -56,6 +120,11 @@ function getLabelText(doc: Document, el: HTMLElement): string {
   const id = el.id;
   if (id) {
     try {
+      const localRoot = getSearchRoot(el);
+      const localLabel = localRoot.querySelector(`label[for="${CSS.escape(id)}"]`);
+      if (localLabel?.textContent?.trim()) {
+        return localLabel.textContent.trim();
+      }
       const explicitLabel = doc.querySelector(`label[for="${CSS.escape(id)}"]`);
       if (explicitLabel?.textContent?.trim()) {
         return explicitLabel.textContent.trim();
@@ -71,7 +140,36 @@ function getLabelText(doc: Document, el: HTMLElement): string {
   return '';
 }
 
+function getContainerContext(el: HTMLElement): string {
+  const containerSelector =
+    'section, article, form, dialog, [role="dialog"], [role="region"], [role="listitem"], li, .card, fieldset, tr';
+  let current: Element | null = el;
+  while (current) {
+    const container = current.closest(containerSelector);
+    if (container) {
+      const aria = container.getAttribute('aria-label')?.trim();
+      if (aria) return aria.slice(0, 80);
+      const heading = container.querySelector(
+        'h1, h2, h3, h4, h5, legend, [role="heading"], summary, th, .card-title, .title'
+      );
+      const headingText = (heading?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (headingText) return headingText.slice(0, 80);
+      const directText = (container.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (directText && directText.length <= 120) return directText.slice(0, 80);
+    }
+    const root = current.getRootNode?.();
+    if (root && typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+      current = root.host;
+    } else {
+      break;
+    }
+  }
+  return '';
+}
+
 function getAccessibleName(doc: Document, el: HTMLElement): string {
+  const ownerDoc = getOwnerDocument(el);
+  const localRoot = getSearchRoot(el);
   const ariaLabel = el.getAttribute('aria-label')?.trim();
   if (ariaLabel) return ariaLabel;
 
@@ -79,13 +177,24 @@ function getAccessibleName(doc: Document, el: HTMLElement): string {
   if (labelledBy) {
     const labelText = labelledBy
       .split(/\s+/)
-      .map((id) => doc.getElementById(id)?.textContent?.trim() ?? '')
+      .map((id) => {
+        try {
+          return (
+            localRoot.querySelector(`#${CSS.escape(id)}`)?.textContent?.trim() ??
+            ownerDoc.getElementById(id)?.textContent?.trim() ??
+            doc.getElementById(id)?.textContent?.trim() ??
+            ''
+          );
+        } catch {
+          return ownerDoc.getElementById(id)?.textContent?.trim() ?? '';
+        }
+      })
       .filter(Boolean)
       .join(' ');
     if (labelText) return labelText;
   }
 
-  const label = getLabelText(doc, el);
+  const label = getLabelText(ownerDoc, el);
   if (label) return label;
 
   if (el instanceof HTMLInputElement && (el.type === 'submit' || el.type === 'button')) {
@@ -156,14 +265,17 @@ export function collectInteractiveElements(
   const results: InteractiveElementDescriptor[] = [];
   const seen = new Set<Element>();
 
-  for (const rawEl of doc.querySelectorAll(selector)) {
+  for (const rawEl of querySelectorAllDeep(doc, selector)) {
     if (seen.has(rawEl)) continue;
     seen.add(rawEl);
     if (!isElementVisible(rawEl)) continue;
 
+    const ownerDoc = getOwnerDocument(rawEl);
     const tag = rawEl.tagName.toLowerCase();
     const inputType =
-      rawEl instanceof HTMLInputElement ? (rawEl.type || 'text').toLowerCase() : undefined;
+      rawEl instanceof HTMLInputElement || rawEl.tagName.toLowerCase() === 'input'
+        ? (rawEl.getAttribute('type') || 'text').toLowerCase()
+        : undefined;
     // Skip hidden/file/password inputs in element descriptors for privacy & safety
     if (inputType === 'hidden' || inputType === 'password') continue;
 
@@ -174,20 +286,33 @@ export function collectInteractiveElements(
         rawEl instanceof HTMLTextAreaElement) &&
       rawEl.disabled
         ? true
-        : rawEl.getAttribute('aria-disabled') === 'true';
+        : rawEl.hasAttribute('disabled') || rawEl.getAttribute('aria-disabled') === 'true';
 
     const readOnly =
       (rawEl instanceof HTMLInputElement || rawEl instanceof HTMLTextAreaElement) &&
       rawEl.readOnly
         ? true
-        : rawEl.getAttribute('aria-readonly') === 'true';
+        : rawEl.hasAttribute('readonly') || rawEl.getAttribute('aria-readonly') === 'true';
+
+    const containerContext = getContainerContext(rawEl);
+    let currentVal: string | undefined;
+    if (
+      (tag === 'input' && inputType !== 'file') ||
+      tag === 'textarea' ||
+      tag === 'select'
+    ) {
+      const rawValue = (rawEl as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
+      if (typeof rawValue === 'string' && rawValue.length > 0) {
+        currentVal = rawValue.slice(0, 80);
+      }
+    }
 
     results.push({
       refId: `el-${results.length + 1}`,
       tag,
       role: getImplicitRole(rawEl),
-      accessibleName: getAccessibleName(doc, rawEl),
-      label: getLabelText(doc, rawEl),
+      accessibleName: getAccessibleName(ownerDoc, rawEl),
+      label: getLabelText(ownerDoc, rawEl),
       text: (rawEl.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 100),
       placeholder: rawEl.getAttribute('placeholder')?.trim() ?? '',
       inputType,
@@ -195,6 +320,8 @@ export function collectInteractiveElements(
       readOnly,
       visible: true,
       selectorHint: buildStableSelectorHint(rawEl),
+      ...(containerContext ? { containerContext } : {}),
+      ...(currentVal ? { value: currentVal } : {}),
     });
 
     if (results.length >= maxItems) break;
@@ -209,12 +336,14 @@ function norm(v: string | undefined): string {
 
 function scoreElementMatch(doc: Document, el: HTMLElement, target: ElementLocator): number {
   let score = 0;
-  const accName = norm(getAccessibleName(doc, el));
-  const label = norm(getLabelText(doc, el));
+  const ownerDoc = getOwnerDocument(el);
+  const accName = norm(getAccessibleName(ownerDoc, el));
+  const label = norm(getLabelText(ownerDoc, el));
   const role = norm(getImplicitRole(el));
   const text = norm(el.textContent ?? '');
   const placeholder = norm(el.getAttribute('placeholder') ?? '');
   const testId = norm(el.getAttribute('data-testid') ?? el.getAttribute('data-cy') ?? '');
+  const context = norm(getContainerContext(el) || doc.title || '');
 
   if (target.accessibleName) {
     const q = norm(target.accessibleName);
@@ -257,17 +386,30 @@ function scoreElementMatch(doc: Document, el: HTMLElement, target: ElementLocato
     else return 0;
   }
 
+  if (target.containerHint) {
+    const q = norm(target.containerHint);
+    if (context === q) score += 120;
+    else if (context.includes(q)) score += 80;
+    else return 0;
+  }
+
   return score;
 }
 
-export function findElementByLocator(doc: Document, target: ElementLocator): HTMLElement | null {
+export interface ElementMatchCandidate {
+  el: HTMLElement;
+  score: number;
+  context: string;
+}
+
+export function findElementMatches(doc: Document, target: ElementLocator): ElementMatchCandidate[] {
   const candidates = new Set<HTMLElement>();
 
-  // 1. Direct selector / testId / id hints if provided
+  // 1. Direct selector / testId / id hints if provided (piercing Shadow DOM + same-origin iframes)
   if (target.testId) {
     try {
       const sel = `[data-testid="${CSS.escape(target.testId)}"], [data-cy="${CSS.escape(target.testId)}"]`;
-      for (const el of doc.querySelectorAll(sel)) {
+      for (const el of querySelectorAllDeep(doc, sel)) {
         if (isElementVisible(el)) candidates.add(el);
       }
     } catch {
@@ -277,7 +419,7 @@ export function findElementByLocator(doc: Document, target: ElementLocator): HTM
 
   if (target.selector) {
     try {
-      for (const el of doc.querySelectorAll(target.selector)) {
+      for (const el of querySelectorAllDeep(doc, target.selector)) {
         if (isElementVisible(el)) candidates.add(el);
       }
     } catch {
@@ -287,7 +429,7 @@ export function findElementByLocator(doc: Document, target: ElementLocator): HTM
 
   if (target.domHint) {
     try {
-      for (const el of doc.querySelectorAll(target.domHint)) {
+      for (const el of querySelectorAllDeep(doc, target.domHint)) {
         if (isElementVisible(el)) candidates.add(el);
       }
     } catch {
@@ -300,46 +442,119 @@ export function findElementByLocator(doc: Document, target: ElementLocator): HTM
     target.role === 'label'
       ? 'label'
       : 'a, button, input, select, textarea, [role], [contenteditable="true"], summary, [tabindex]';
-  const semanticPool = doc.querySelectorAll(poolSelector);
-  const scored: Array<{ el: HTMLElement; score: number }> = [];
+  const semanticPool = querySelectorAllDeep(doc, poolSelector);
+  const scored: ElementMatchCandidate[] = [];
 
   for (const node of semanticPool) {
     if (!isElementVisible(node)) continue;
-    let score = scoreElementMatch(doc, node, target);
+    let score = scoreElementMatch(getOwnerDocument(node), node, target);
     if (score > 0 && candidates.has(node)) {
       score += 40;
     }
     if (score > 0) {
-      scored.push({ el: node, score });
+      scored.push({
+        el: node,
+        score,
+        context: getContainerContext(node),
+      });
     }
   }
 
   if (scored.length > 0) {
     scored.sort((a, b) => b.score - a.score);
-    const idx = target.index ?? 0;
-    return scored[idx]?.el ?? scored[0]!.el;
+    return scored;
   }
 
   if (candidates.size > 0) {
-    const list = [...candidates];
-    const idx = target.index ?? 0;
-    return list[idx] ?? list[0] ?? null;
+    return [...candidates].map((el) => ({
+      el,
+      score: 60,
+      context: getContainerContext(el),
+    }));
   }
 
-  return null;
+  return [];
+}
+
+export function findElementByLocator(doc: Document, target: ElementLocator): HTMLElement | null {
+  const matches = findElementMatches(doc, target);
+  if (matches.length === 0) return null;
+  const idx = target.index ?? 0;
+  return matches[idx]?.el ?? matches[0]!.el;
+}
+
+function resolveUniqueElement(doc: Document, target: ElementLocator): HTMLElement | null {
+  const matches = findElementMatches(doc, target);
+  if (matches.length === 0) return null;
+
+  const hasExplicitDisambiguator =
+    typeof target.index === 'number' ||
+    Boolean(target.selector) ||
+    Boolean(target.testId) ||
+    Boolean(target.containerHint);
+
+  if (!hasExplicitDisambiguator && matches.length > 1) {
+    const topScore = matches[0]!.score;
+    const tied = matches.filter((m) => m.score === topScore);
+    if (tied.length > 1) {
+      const contexts = [...new Set(tied.map((m) => m.context).filter(Boolean))];
+      if (contexts.length > 1) {
+        throw new CodePilotError(
+          'BROWSER',
+          'ELEMENT_AMBIGUOUS',
+          `Ambiguous element match: ${tied.length} equal candidates found across sections [${contexts
+            .slice(0, 4)
+            .join(' | ')}]. Specify target.containerHint or target.index.`
+        );
+      }
+    }
+  }
+
+  const idx = target.index ?? 0;
+  return matches[idx]?.el ?? matches[0]!.el;
 }
 
 function extractVisibleTextSummary(doc: Document, maxLen = 2500): string {
   const root = doc.querySelector('main, article, [role="main"]') ?? doc.body;
   if (!root) return '';
-  const clone = root.cloneNode(true) as Element;
-  for (const hidden of clone.querySelectorAll('script, style, noscript, svg, [hidden], [aria-hidden="true"]')) {
-    hidden.remove();
-  }
-  return (clone.textContent ?? '')
+  const parts: string[] = [];
+
+  const collectText = (node: Node, depth = 0) => {
+    if (depth > 8 || parts.join(' ').length >= maxLen) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (txt) parts.push(txt);
+      return;
+    }
+    if (!(node instanceof Element) && node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (['script', 'style', 'noscript', 'svg'].includes(tag)) return;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return;
+
+    if (el.shadowRoot) {
+      for (const child of el.shadowRoot.childNodes) {
+        collectText(child, depth + 1);
+      }
+    }
+    if (tag === 'iframe') {
+      try {
+        const frameBody = (el as HTMLIFrameElement).contentDocument?.body;
+        if (frameBody) collectText(frameBody, depth + 1);
+      } catch {
+        // Ignore cross-origin iframe
+      }
+    }
+    for (const child of el.childNodes) {
+      collectText(child, depth + 1);
+    }
+  };
+
+  collectText(root, 0);
+  return parts
+    .join(' ')
     .replace(/\u00a0/g, ' ')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
+    .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
 }
@@ -459,16 +674,20 @@ function setNativeInputValue(
   el: HTMLInputElement | HTMLTextAreaElement,
   text: string
 ): void {
-  const proto =
-    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const win = el.ownerDocument?.defaultView ?? window;
+  const isTextarea = el.tagName.toLowerCase() === 'textarea';
+  const proto = isTextarea
+    ? (win.HTMLTextAreaElement?.prototype ?? HTMLTextAreaElement.prototype)
+    : (win.HTMLInputElement?.prototype ?? HTMLInputElement.prototype);
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   if (setter) {
     setter.call(el, text);
   } else {
     el.value = text;
   }
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
+  const Ev = win.Event ?? Event;
+  el.dispatchEvent(new Ev('input', { bubbles: true }));
+  el.dispatchEvent(new Ev('change', { bubbles: true }));
 }
 
 export async function executeDomAction(params: {
@@ -532,12 +751,23 @@ export async function executeDomAction(params: {
     case 'scroll': {
       const dir = action.scrollDirection ?? 'down';
       const beforeY = window.scrollY;
-      if (dir === 'to_element' && action.target) {
-        const el = findElementByLocator(doc, action.target);
-        if (!el) {
+      let containerEl: HTMLElement | null = null;
+      if (action.target) {
+        containerEl = findElementByLocator(doc, action.target);
+        if (!containerEl && dir === 'to_element') {
           throw new CodePilotError('BROWSER', 'ELEMENT_NOT_FOUND', 'Target element for scroll was not found.');
         }
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+
+      if (dir === 'to_element' && containerEl) {
+        containerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (containerEl && containerEl.scrollHeight > containerEl.clientHeight) {
+        const beforeTop = containerEl.scrollTop;
+        const delta = Math.max(240, Math.floor(containerEl.clientHeight * 0.75));
+        if (dir === 'top') containerEl.scrollTop = 0;
+        else if (dir === 'bottom') containerEl.scrollTop = containerEl.scrollHeight;
+        else if (dir === 'up') containerEl.scrollTop = Math.max(0, beforeTop - delta);
+        else containerEl.scrollTop = beforeTop + delta;
       } else if (dir === 'top') {
         window.scrollTo({ top: 0, behavior: 'auto' });
       } else if (dir === 'bottom') {
@@ -547,15 +777,19 @@ export async function executeDomAction(params: {
       } else {
         window.scrollBy({ top: Math.max(300, Math.floor(window.innerHeight * 0.7)), behavior: 'auto' });
       }
+
+      const domMutated = await waitForShortDomReaction(doc, 350);
       const afterY = window.scrollY;
+      const afterObs = buildPageObservation({ doc, url: doc.location?.href ?? url, tabId, adapter, editorDetector });
       return {
         ok: true,
         actionType: 'scroll',
         summary: `Scrolled ${dir} (y: ${Math.round(beforeY)} -> ${Math.round(afterY)}).`,
         verifiedOutcome: true,
-        stateChanged: afterY !== beforeY || dir === 'to_element',
+        stateChanged: afterY !== beforeY || dir === 'to_element' || domMutated || Boolean(containerEl),
+        data: afterObs,
         beforeUrl,
-        afterUrl: doc.location?.href ?? url,
+        afterUrl: afterObs.url,
         timestamp: Date.now(),
       };
     }
@@ -626,7 +860,7 @@ export async function executeDomAction(params: {
       if (!action.target) {
         throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'click action requires a target.');
       }
-      const el = findElementByLocator(doc, action.target);
+      const el = resolveUniqueElement(doc, action.target);
       if (!el) {
         throw new CodePilotError(
           'BROWSER',
@@ -660,11 +894,12 @@ export async function executeDomAction(params: {
       const stateChanged =
         domMutated || afterUrl !== beforeUrl || afterObs.domSignature !== beforeObs.domSignature;
 
+      const elTag = el.tagName.toLowerCase();
       return {
         ok: true,
         actionType: 'click',
-        summary: `Clicked "${getAccessibleName(doc, el) || el.tagName.toLowerCase()}".`,
-        verifiedOutcome: stateChanged || el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement,
+        summary: `Clicked "${getAccessibleName(getOwnerDocument(el), el) || elTag}".`,
+        verifiedOutcome: stateChanged || elTag === 'button' || elTag === 'a',
         stateChanged,
         data: afterObs,
         beforeUrl,
@@ -677,7 +912,7 @@ export async function executeDomAction(params: {
       if (!action.target || typeof action.text !== 'string') {
         throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'type action requires target and text.');
       }
-      const el = findElementByLocator(doc, action.target);
+      const el = resolveUniqueElement(doc, action.target);
       if (!el) {
         throw new CodePilotError(
           'BROWSER',
@@ -690,7 +925,9 @@ export async function executeDomAction(params: {
         throw new CodePilotError('BROWSER', 'ELEMENT_NOT_INTERACTABLE', interactable.reason ?? 'Input is not interactable.');
       }
 
-      if (el instanceof HTMLInputElement && el.type.toLowerCase() === 'password') {
+      const tagLower = el.tagName.toLowerCase();
+      const inputTypeLower = (el.getAttribute('type') ?? 'text').toLowerCase();
+      if (tagLower === 'input' && inputTypeLower === 'password') {
         throw new CodePilotError(
           'AGENT',
           'ACTION_REJECTED',
@@ -711,9 +948,10 @@ export async function executeDomAction(params: {
       el.focus();
 
       let verified: boolean;
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        setNativeInputValue(el, action.text);
-        verified = el.value === action.text;
+      if (tagLower === 'input' || tagLower === 'textarea') {
+        const inputEl = el as HTMLInputElement | HTMLTextAreaElement;
+        setNativeInputValue(inputEl, action.text);
+        verified = inputEl.value === action.text;
       } else if (el.getAttribute('contenteditable') === 'true') {
         el.textContent = action.text;
         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -723,7 +961,7 @@ export async function executeDomAction(params: {
         throw new CodePilotError(
           'BROWSER',
           'ELEMENT_NOT_EDITABLE',
-          `Element <${el.tagName.toLowerCase()}> does not accept text input.`
+          `Element <${tagLower}> does not accept text input.`
         );
       }
 
@@ -803,7 +1041,7 @@ export async function executeDomAction(params: {
       if (!action.target || !action.optionValue) {
         throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'select_option requires target and optionValue.');
       }
-      const el = findElementByLocator(doc, action.target);
+      const el = resolveUniqueElement(doc, action.target);
       if (!el) {
         throw new CodePilotError('BROWSER', 'ELEMENT_NOT_FOUND', 'Dropdown element not found.');
       }
@@ -813,8 +1051,9 @@ export async function executeDomAction(params: {
       }
 
       const desired = action.optionValue.trim().toLowerCase();
-      if (el instanceof HTMLSelectElement) {
-        const option = [...el.options].find(
+      if (el instanceof HTMLSelectElement || el.tagName.toLowerCase() === 'select') {
+        const selectEl = el as HTMLSelectElement;
+        const option = [...selectEl.options].find(
           (o) =>
             o.value.toLowerCase() === desired ||
             (o.textContent ?? '').trim().toLowerCase() === desired ||
@@ -827,15 +1066,15 @@ export async function executeDomAction(params: {
             `Option "${action.optionValue}" was not found inside select.`
           );
         }
-        el.value = option.value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
+        selectEl.value = option.value;
+        selectEl.dispatchEvent(new Event('input', { bubbles: true }));
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
         await waitForShortDomReaction(doc, 300);
         return {
-          ok: el.value === option.value,
+          ok: selectEl.value === option.value,
           actionType: 'select_option',
           summary: `Selected option "${option.textContent?.trim() || option.value}".`,
-          verifiedOutcome: el.value === option.value,
+          verifiedOutcome: selectEl.value === option.value,
           stateChanged: true,
           beforeUrl,
           afterUrl: doc.location?.href ?? url,
@@ -843,10 +1082,17 @@ export async function executeDomAction(params: {
         };
       }
 
-      // Custom combobox / SlimSelect support
+      // Custom combobox / ARIA listbox / SlimSelect support across Light & Shadow DOM
       el.click();
       await waitForShortDomReaction(doc, 350);
-      const customOptions = [...doc.querySelectorAll('.ss-option, [role="option"]')];
+      const controlsId = el.getAttribute('aria-controls');
+      const controlledRoot = controlsId ? getSearchRoot(el).querySelector(`#${CSS.escape(controlsId)}`) : null;
+      const customOptions = controlledRoot
+        ? [...controlledRoot.querySelectorAll('[role="option"], [role="menuitem"], li')]
+        : querySelectorAllDeep(
+            doc,
+            '.ss-option, [role="option"], [role="menuitem"], [role="menuitemradio"], [data-option-value]'
+          );
       const match = customOptions.find(
         (opt) =>
           isElementVisible(opt) &&

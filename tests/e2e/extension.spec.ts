@@ -9,6 +9,8 @@ const DIST_DIR = path.resolve(import.meta.dirname, '../../dist');
 let aiServer: http.Server;
 let aiEndpoint = '';
 let targetAppUrl = '';
+let complexAppUrl = '';
+let docsSourceUrl = '';
 
 function buildMockGeminiWebHtml(): string {
   return `<!doctype html>
@@ -192,6 +194,104 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (req.url === '/subframe') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <body style="font-family: sans-serif; margin: 4px;">
+            <button id="iframe-btn" type="button">Frame Ping</button>
+            <script>
+              document.getElementById('iframe-btn').addEventListener('click', () => {
+                if (window.parent && window.parent.document) {
+                  const el = window.parent.document.getElementById('iframe-result');
+                  if (el) el.textContent = 'Frame OK';
+                }
+              });
+            </script>
+          </body>
+        </html>`);
+      return;
+    }
+
+    if (req.url === '/docs-source') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>API Docs Source</title></head>
+          <body style="font-family: sans-serif; padding: 16px;">
+            <main>
+              <h1>Reference Spec</h1>
+              <p id="spec-latency">Spec Latency: 12ms</p>
+            </main>
+          </body>
+        </html>`);
+      return;
+    }
+
+    if (req.url === '/complex-app') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>Complex DOM App</title></head>
+          <body style="font-family: sans-serif; padding: 20px;">
+            <main>
+              <h1>Complex Workflow Portal</h1>
+              <section>
+                <h2>Starter Tier</h2>
+                <button type="button" id="starter-continue">Continue</button>
+              </section>
+              <section>
+                <h2>Pro Tier</h2>
+                <button type="button" id="pro-continue">Continue</button>
+              </section>
+              <div id="tier-status"></div>
+
+              <div id="shadow-host"></div>
+              <div id="shadow-status"></div>
+
+              <iframe src="/subframe" title="Embedded Frame" style="width: 260px; height: 60px; border: 1px solid #999; display: block; margin-top: 8px;"></iframe>
+              <div id="iframe-result"></div>
+
+              <div style="margin-top: 8px;">
+                <button id="prio-btn" type="button" role="combobox" aria-label="Priority Level" aria-controls="prio-menu">Normal</button>
+                <ul id="prio-menu" role="listbox" style="display:none; list-style:none; padding:4px; border:1px solid #666;">
+                  <li role="option" id="prio-low">Low</li>
+                  <li role="option" id="prio-high">High</li>
+                </ul>
+              </div>
+
+              <div style="margin-top: 8px;">
+                <label for="comp-summary">Comparison Result</label>
+                <input id="comp-summary" type="text" />
+              </div>
+            </main>
+            <script>
+              document.getElementById('pro-continue').addEventListener('click', () => {
+                document.getElementById('tier-status').textContent = 'Pro Selected';
+              });
+              const shadowRoot = document.getElementById('shadow-host').attachShadow({ mode: 'open' });
+              const wrap = document.createElement('section');
+              wrap.innerHTML = '<h3>Shadow Panel</h3><label for="shadow-input">Shadow Code</label><input id="shadow-input" type="text" /><button id="shadow-apply" type="button">Apply Shadow</button>';
+              shadowRoot.appendChild(wrap);
+              shadowRoot.getElementById('shadow-apply').addEventListener('click', () => {
+                const v = shadowRoot.getElementById('shadow-input').value;
+                document.getElementById('shadow-status').textContent = 'Shadow:' + v;
+              });
+              const prioBtn = document.getElementById('prio-btn');
+              const prioMenu = document.getElementById('prio-menu');
+              prioBtn.addEventListener('click', () => {
+                prioMenu.style.display = prioMenu.style.display === 'none' ? 'block' : 'none';
+              });
+              document.getElementById('prio-high').addEventListener('click', () => {
+                prioBtn.textContent = 'High';
+                prioMenu.style.display = 'none';
+              });
+            </script>
+          </body>
+        </html>`);
+      return;
+    }
+
     if (req.url === '/demo-workflow') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
@@ -238,6 +338,73 @@ test.beforeAll(async () => {
         messages?: Array<{ role: string; content: string }>;
       };
       const promptText = (body.messages ?? []).map((m) => m.content).join('\n');
+
+      if (promptText.includes('Complex DOM and multi-tab research')) {
+        let replyObj: Record<string, unknown>;
+        if (promptText.includes('Phase A Understanding')) {
+          replyObj = {
+            objective: 'Complex DOM and multi-tab research',
+            tasks: [
+              { id: 'task-c1', description: 'Select Continue in Pro Tier', priority: 'high', dependencies: [], executionMethod: 'browser_action', completionCriteria: 'Pro Selected' },
+              { id: 'task-c2', description: 'Apply ALPHA-9 inside Shadow DOM', priority: 'high', dependencies: ['task-c1'], executionMethod: 'browser_action', completionCriteria: 'Shadow:ALPHA-9' },
+              { id: 'task-c3', description: 'Trigger Frame Ping in iframe', priority: 'medium', dependencies: ['task-c2'], executionMethod: 'browser_action', completionCriteria: 'Frame OK' },
+              { id: 'task-c4', description: 'Inspect docs tab and complete comparison', priority: 'medium', dependencies: ['task-c3'], executionMethod: 'browser_action', completionCriteria: 'Priority High and Latency 12ms entered' },
+            ],
+          };
+        } else if (promptText.includes('Verify whether the overall user objective')) {
+          replyObj = {
+            objectiveCompleted: true,
+            summary: 'Verified Pro Tier, Shadow DOM, iframe, ARIA combobox, and multi-tab comparison.',
+            remainingGaps: [],
+          };
+        } else if (promptText.includes('CURRENT TASK (task-c1)')) {
+          const obs = promptText.split('CURRENT MINIMAL OBSERVATION:').pop() || '';
+          if (obs.includes('Pro Selected')) {
+            replyObj = { taskId: 'task-c1', type: 'complete_task', rationale: 'Pro tier selected cleanly', expectedOutcome: 'Done', resultNote: 'Pro Tier verified' };
+          } else if (!promptText.includes('RECOVERY NOTE')) {
+            replyObj = { taskId: 'task-c1', type: 'click', target: { text: 'Continue' }, rationale: 'Try clicking Continue button', expectedOutcome: 'Selects tier' };
+          } else {
+            replyObj = { taskId: 'task-c1', type: 'click', target: { text: 'Continue', containerHint: 'Pro Tier' }, rationale: 'Disambiguate Pro Tier Continue', expectedOutcome: 'Pro Selected' };
+          }
+        } else if (promptText.includes('CURRENT TASK (task-c2)')) {
+          const obs = promptText.split('CURRENT MINIMAL OBSERVATION:').pop() || '';
+          if (obs.includes('Shadow:ALPHA-9')) {
+            replyObj = { taskId: 'task-c2', type: 'complete_task', rationale: 'Shadow DOM applied ALPHA-9', expectedOutcome: 'Done', resultNote: 'Shadow DOM verified' };
+          } else if (promptText.includes('LAST ACTION RESULT: type -> ok=true')) {
+            replyObj = { taskId: 'task-c2', type: 'click', target: { text: 'Apply Shadow' }, rationale: 'Click Shadow DOM button', expectedOutcome: 'Shadow:ALPHA-9' };
+          } else {
+            replyObj = { taskId: 'task-c2', type: 'type', target: { label: 'Shadow Code' }, text: 'ALPHA-9', rationale: 'Type into Shadow DOM input', expectedOutcome: 'Shadow Code holds ALPHA-9' };
+          }
+        } else if (promptText.includes('CURRENT TASK (task-c3)')) {
+          const obs = promptText.split('CURRENT MINIMAL OBSERVATION:').pop() || '';
+          if (obs.includes('Frame OK')) {
+            replyObj = { taskId: 'task-c3', type: 'complete_task', rationale: 'Iframe button worked', expectedOutcome: 'Done', resultNote: 'Iframe verified' };
+          } else {
+            replyObj = { taskId: 'task-c3', type: 'click', target: { text: 'Frame Ping' }, rationale: 'Click button inside same-origin iframe', expectedOutcome: 'Frame OK' };
+          }
+        } else if (promptText.includes('CURRENT TASK (task-c4)')) {
+          const hasCrossTabSpec = promptText.includes('Spec Latency: 12ms');
+          const obs = promptText.split('CURRENT MINIMAL OBSERVATION:').pop() || '';
+          const onComplexPage = obs.includes('Complex Workflow Portal');
+          if (obs.includes('value="Latency: 12ms"') && obs.includes('text="High"')) {
+            replyObj = { taskId: 'task-c4', type: 'complete_task', rationale: 'Comparison complete', expectedOutcome: 'Done', resultNote: 'Multi-tab comparison verified' };
+          } else if (!hasCrossTabSpec && onComplexPage) {
+            replyObj = { taskId: 'task-c4', type: 'open_tab', url: docsSourceUrl, rationale: 'Open API docs tab to inspect latency', expectedOutcome: 'Docs tab opens' };
+          } else if (!onComplexPage) {
+            replyObj = { taskId: 'task-c4', type: 'switch_tab', url: '/complex-app', rationale: 'Return to Complex DOM App with extracted latency 12ms', expectedOutcome: 'Switched back to complex-app' };
+          } else if (!obs.includes('text="High"')) {
+            replyObj = { taskId: 'task-c4', type: 'select_option', target: { accessibleName: 'Priority Level', role: 'combobox' }, optionValue: 'High', rationale: 'Set ARIA priority to High', expectedOutcome: 'Priority High' };
+          } else {
+            replyObj = { taskId: 'task-c4', type: 'type', target: { label: 'Comparison Result' }, text: 'Latency: 12ms', rationale: 'Enter extracted 12ms latency into comparison field', expectedOutcome: 'Input holds Latency: 12ms' };
+          }
+        } else {
+          replyObj = { taskId: 'task-c4', type: 'complete_task', rationale: 'Done', expectedOutcome: 'Done' };
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ model: body.model, choices: [{ message: { content: JSON.stringify(replyObj) } }] }));
+        return;
+      }
 
       if (promptText.includes('Test emergency stop interruption')) {
         await new Promise((r) => setTimeout(r, 2500));
@@ -365,6 +532,8 @@ test.beforeAll(async () => {
       const addr = aiServer.address() as { port: number };
       aiEndpoint = `http://127.0.0.1:${addr.port}/v1`;
       targetAppUrl = `http://127.0.0.1:${addr.port}/demo-workflow`;
+      complexAppUrl = `http://127.0.0.1:${addr.port}/complex-app`;
+      docsSourceUrl = `http://127.0.0.1:${addr.port}/docs-source`;
       resolve();
     });
   });
@@ -633,6 +802,82 @@ test('honestly detects unauthenticated Gemini tab and supports emergency stop', 
     await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Stopped', {
       timeout: 10000,
     });
+  } finally {
+    await context.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('automates Shadow DOM, same-origin iframe, ARIA combobox, ambiguous disambiguation, and multi-tab comparison in Chromium', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-auto-complex-e2e-'));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    headless: false,
+    args: [
+      `--disable-extensions-except=${DIST_DIR}`,
+      `--load-extension=${DIST_DIR}`,
+      '--headless=new',
+    ],
+  });
+
+  try {
+    let serviceWorker = context.serviceWorkers()[0];
+    if (!serviceWorker) {
+      serviceWorker = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    }
+    const extensionId = new URL(serviceWorker.url()).host;
+
+    const complexPage = await context.newPage();
+    await complexPage.goto(complexAppUrl, { waitUntil: 'load' });
+    await expect(complexPage.getByRole('heading', { name: 'Complex Workflow Portal' })).toBeVisible();
+
+    const sidePanelPage = await context.newPage();
+    await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await expect(sidePanelPage.getByRole('heading', { name: 'BROWSER-AUTOMATION' })).toBeVisible();
+
+    // Configure Local AI mode & allow navigation in agent.md without approval popups on localhost
+    await sidePanelPage.getByRole('button', { name: 'agent.md', exact: true }).click();
+    const mdEditor = sidePanelPage.getByLabel('agent.md editor');
+    const mdText = await mdEditor.inputValue();
+    await mdEditor.fill(mdText.replace('require_approval_actions: navigate, insert_code', 'require_approval_actions: insert_code'));
+    await sidePanelPage.getByRole('button', { name: /Save agent\.md/i }).click();
+    await expect(sidePanelPage.getByText(/agent\.md saved/i)).toBeVisible();
+
+    await sidePanelPage.getByRole('button', { name: 'Settings' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Local AI' }).click();
+    await sidePanelPage.getByPlaceholder('http://127.0.0.1:1234/v1').fill(aiEndpoint);
+    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-coder-7b-instruct').fill('qwen2.5-coder-7b-instruct');
+    await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
+    await expect(sidePanelPage.getByRole('button', { name: 'AI Status: Connected' })).toBeVisible({ timeout: 10000 });
+
+    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Refresh Tabs' }).click();
+    const targetTabSelect = sidePanelPage.getByLabel('Target Browser Tab');
+    const complexOption = await targetTabSelect.locator('option', { hasText: 'Complex DOM App' }).getAttribute('value');
+    if (complexOption) {
+      await targetTabSelect.selectOption(complexOption);
+    }
+
+    await sidePanelPage
+      .getByLabel('Autonomous task objective')
+      .fill('Complex DOM and multi-tab research');
+    await sidePanelPage.getByRole('button', { name: 'Start', exact: true }).click();
+
+    await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Completed', {
+      timeout: 30000,
+    });
+
+    await expect(complexPage.locator('#tier-status')).toHaveText('Pro Selected');
+    await expect(complexPage.locator('#shadow-status')).toHaveText('Shadow:ALPHA-9');
+    await expect(complexPage.locator('#iframe-result')).toHaveText('Frame OK');
+    await expect(complexPage.locator('#prio-btn')).toHaveText('High');
+    await expect(complexPage.locator('#comp-summary')).toHaveValue('Latency: 12ms');
+
+    // Verify new Dashboard Completion Report, Task Inspector & Timeline UI
+    await expect(sidePanelPage.getByTestId('completion-report-card')).toContainText('Verified Pro Tier, Shadow DOM');
+    await sidePanelPage.getByRole('button', { name: /Select Continue in Pro Tier/i }).click();
+    await expect(sidePanelPage.getByTestId('task-inspector-task-c1')).toContainText('Pro Tier verified');
+    await sidePanelPage.getByRole('button', { name: /Timeline \(/i }).click();
+    await expect(sidePanelPage.getByText(/#1 click/i)).toBeVisible();
   } finally {
     await context.close();
     fs.rmSync(userDataDir, { recursive: true, force: true });

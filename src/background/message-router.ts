@@ -854,6 +854,12 @@ export class BackgroundMessageRouter {
           return { ok: true, data: state };
         }
 
+        case 'AGENT_RESOLVE_PROVIDER_FALLBACK': {
+          const approved = Boolean((msg.payload as { approved?: boolean } | undefined)?.approved);
+          const state = await this.executionEngine.resolveProviderFallback(approved);
+          return { ok: true, data: state };
+        }
+
         case 'AGENT_GET_AGENT_MD': {
           const markdown = await loadAgentMarkdown();
           const parsed = parseAgentMarkdown(markdown);

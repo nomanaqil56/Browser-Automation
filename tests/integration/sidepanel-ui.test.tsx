@@ -6,7 +6,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { BackgroundMessageRouter } from '@/background/message-router';
 import { createContentController } from '@/content/content-script';
 import { DEFAULT_SETTINGS } from '@/shared/constants';
+import { parseAgentMarkdown } from '@/agent/agent-md-parser';
 import App from '@/sidepanel/App';
+import { DashboardPage } from '@/sidepanel/pages/DashboardPage';
 import { saveSettings } from '@/storage/settings';
 
 const fixtureHtml = fs.readFileSync(
@@ -187,5 +189,157 @@ describe('Side Panel React UI Integration', () => {
     await waitFor(() => {
       expect(screen.getByText('Verified Local Agent')).toBeInTheDocument();
     });
+  });
+
+  it('renders task inspector, timeline checkpoints, provider fallback approval, and completion report', async () => {
+    const onResolveFallback = vi.fn(async () => undefined);
+    const parsedMd = parseAgentMarkdown('');
+    const mockState = {
+      sessionId: 's-ui-1',
+      objective: 'Test UI completeness',
+      status: 'completed' as const,
+      agentMdSource: '',
+      parsedInstructions: parsedMd,
+      targetTabId: 50,
+      geminiTabId: null,
+      activeReasoningMode: 'local' as const,
+      plan: {
+        planId: 'plan-1',
+        objective: 'Test UI completeness',
+        targetWebsites: ['http://127.0.0.1/app'],
+        requiredResources: [],
+        constraints: [],
+        completionConditions: ['Done'],
+        status: 'completed' as const,
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Verify complex UI state',
+            priority: 'high' as const,
+            dependencies: ['task-000'],
+            status: 'completed' as const,
+            executionMethod: 'verification' as const,
+            completionCriteria: 'Verified',
+            retryPolicy: { maxRetries: 3, backoffMs: 500, attempts: 1 },
+            resultSummary: 'Confirmed UI render',
+          },
+        ],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      currentTaskId: null,
+      currentAction: null,
+      pendingApproval: null,
+      pendingContextPreview: null,
+      pendingProviderFallback: {
+        id: 'fb-1',
+        reason: 'Gemini unavailable',
+        failedMode: 'gemini_web' as const,
+        suggestedMode: 'local' as const,
+        endpoint: 'http://127.0.0.1:1234/v1',
+        model: 'qwen2.5-coder',
+        requiresDataDisclosure: false,
+        createdAt: Date.now(),
+      },
+      activityLog: [
+        {
+          id: 'log-1',
+          timestamp: Date.now(),
+          phase: 'completed' as const,
+          level: 'success' as const,
+          title: 'Completed task-001',
+        },
+      ],
+      actionHistory: [],
+      checkpoints: [
+        {
+          checkpointId: 'cp-1',
+          timestamp: Date.now(),
+          taskId: 'task-001',
+          phase: 'executing_action' as const,
+          actionType: 'click' as const,
+          consequential: true,
+          urlBefore: 'http://127.0.0.1/app',
+          domSignatureBefore: 'abc',
+          outcome: 'succeeded' as const,
+        },
+      ],
+      retryCounters: {},
+      totalActionsExecuted: 1,
+      totalGeminiRequests: 2,
+      lastObservation: null,
+      lastSuccessfulAction: null,
+      recoveryNotes: [],
+      finalSummary: 'Completed UI verification.',
+      finalVerification: {
+        objectiveCompleted: true,
+        summary: 'All criteria confirmed.',
+        remainingGaps: [],
+        verifiedAt: Date.now(),
+      },
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    render(
+      <DashboardPage
+        pageContext={null}
+        problem={null}
+        selectedLanguage="Python"
+        workspaceCode=""
+        connectionStatus={{
+          state: 'connected',
+          mode: 'local',
+          endpoint: 'http://127.0.0.1:1234/v1',
+          model: 'qwen2.5-coder',
+          availableModels: [],
+          lastCheckedAt: Date.now(),
+        }}
+        geminiStatus={null}
+        browserTabs={[]}
+        selectedTargetTabId={50}
+        agentState={mockState}
+        isReadingPage={false}
+        isGenerating={false}
+        onSelectTargetTab={vi.fn()}
+        onRefreshTabs={vi.fn(async () => undefined)}
+        onCheckGemini={vi.fn(async () => undefined)}
+        onOpenGeminiTab={vi.fn(async () => undefined)}
+        onOpenAgentMd={vi.fn()}
+        onStartAgentTask={vi.fn(async () => undefined)}
+        onPauseAgent={vi.fn(async () => undefined)}
+        onResumeAgent={vi.fn(async () => undefined)}
+        onStopAgent={vi.fn(async () => undefined)}
+        onRetryAgent={vi.fn(async () => undefined)}
+        onClearAgentSession={vi.fn(async () => undefined)}
+        onResolveApproval={vi.fn(async () => undefined)}
+        onResolveContextPreview={vi.fn(async () => undefined)}
+        onResolveProviderFallback={onResolveFallback}
+        onReadProblem={vi.fn(async () => undefined)}
+        onSelectLanguage={vi.fn(async () => undefined)}
+        onSaveProblem={vi.fn(async () => undefined)}
+        onGenerateSolution={vi.fn(async () => undefined)}
+        onExplainSolution={vi.fn(async () => undefined)}
+        onRunDebug={vi.fn(async () => undefined)}
+        onPullEditorCode={vi.fn(async () => null)}
+        onRefreshExecutionOutput={vi.fn(async () => null)}
+        onGrantSitePermission={vi.fn(async () => undefined)}
+        onTestConnection={vi.fn(async () => undefined)}
+        theme="dark"
+      />
+    );
+
+    expect(screen.getByTestId('completion-report-card')).toHaveTextContent('All criteria confirmed.');
+    expect(screen.getByTestId('provider-fallback-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Approve Fallback & Continue/i }));
+    expect(onResolveFallback).toHaveBeenCalledWith(true);
+
+    // Click task row to expand Task Inspector
+    fireEvent.click(screen.getByText(/Verify complex UI state/i));
+    expect(screen.getByTestId('task-inspector-task-001')).toHaveTextContent('Confirmed UI render');
+
+    // Toggle Timeline view to inspect checkpoint
+    fireEvent.click(screen.getByRole('button', { name: /Timeline \(1\)/i }));
+    expect(screen.getByText(/#1 click \(succeeded\)/i)).toBeInTheDocument();
   });
 });

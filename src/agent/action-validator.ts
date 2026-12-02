@@ -1,12 +1,48 @@
 import { isRestrictedBrowserUrl } from '@/background/permissions';
 import { CodePilotError } from '@/shared/errors';
 import type {
+  ActionCategory,
   AgentInstructions,
   ExtensionSettings,
   PageObservation,
   ProposedAction,
 } from '@/shared/types';
 import { isValidHttpUrl, validateProposedAction } from '@/shared/validators';
+
+export function classifyActionCategory(
+  action: ProposedAction,
+  observation?: PageObservation | null
+): ActionCategory {
+  if (observation?.isAssessmentRestricted && (action.type === 'insert_code' || action.type === 'press_key')) {
+    return 'prohibited';
+  }
+  if (
+    action.type === 'read_page' ||
+    action.type === 'inspect_elements' ||
+    action.type === 'wait_for_element' ||
+    action.type === 'wait_for_navigation' ||
+    action.type === 'read_editor' ||
+    action.type === 'read_output' ||
+    action.type === 'capture_screenshot' ||
+    action.type === 'switch_tab' ||
+    action.type === 'complete_task' ||
+    action.type === 'replan'
+  ) {
+    return 'read_only';
+  }
+  if (action.type === 'close_tab' || looksLikeFormOrAuthSubmission(action) || looksLikeAssessmentSubmit(action)) {
+    return 'irreversible';
+  }
+  if (
+    action.type === 'insert_code' ||
+    action.type === 'navigate' ||
+    action.type === 'open_tab' ||
+    action.requiresApproval === true
+  ) {
+    return 'sensitive';
+  }
+  return 'reversible';
+}
 
 export interface ActionValidationDecision {
   valid: true;
@@ -94,7 +130,7 @@ export function validateActionPolicy(params: {
   let requiresApproval = action.requiresApproval === true;
   const reasons: string[] = [];
 
-  if (action.type === 'navigate') {
+  if (action.type === 'navigate' || action.type === 'open_tab') {
     if (!instructions.browserPermissions.allowNavigation) {
       throw new CodePilotError(
         'AGENT',
@@ -123,14 +159,15 @@ export function validateActionPolicy(params: {
 
     if (
       settings.agent.requireApprovalForNavigation ||
+      instructions.browserPermissions.requireApprovalActions.includes(action.type) ||
       instructions.browserPermissions.requireApprovalActions.includes('navigate') ||
       (!sameOriginAsCurrent && !listedInAgentAllowed)
     ) {
       requiresApproval = true;
       reasons.push(
         listedInAgentAllowed
-          ? `Navigation to ${action.url} requires confirmation.`
-          : `Navigation to unconfigured origin (${new URL(action.url).origin}) requires explicit approval.`
+          ? `${action.type === 'open_tab' ? 'Opening tab to' : 'Navigation to'} ${action.url} requires confirmation.`
+          : `${action.type === 'open_tab' ? 'Opening tab to' : 'Navigation to'} unconfigured origin (${new URL(action.url).origin}) requires explicit approval.`
       );
     }
   }

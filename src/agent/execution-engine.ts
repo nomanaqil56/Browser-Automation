@@ -1,5 +1,5 @@
 import { parseAgentMarkdown } from '@/agent/agent-md-parser';
-import { validateActionPolicy } from '@/agent/action-validator';
+import { classifyActionCategory, validateActionPolicy } from '@/agent/action-validator';
 import {
   getNextRunnableTask,
   isPlanComplete,
@@ -23,19 +23,23 @@ import {
   parseVerificationFromGeminiResponse,
 } from '@/gemini/gemini-response-parser';
 import { MAX_AGENT_ACTIVITY_LOGS } from '@/shared/constants';
-import { CodePilotError } from '@/shared/errors';
+import { CodePilotError, serializeError } from '@/shared/errors';
 import type {
   ActionExecutionResult,
   ActivityLogEntry,
   ActivityPhase,
   AgentInstructions,
+  AIProviderMode,
   AutonomousSessionState,
+  BrowserTabInfo,
   ExecutionCheckpoint,
   ExecutionPlan,
   ExtensionSettings,
   InsertCodeResult,
   PageObservation,
+  PendingProviderFallback,
   ProposedAction,
+  TabObservationSummary,
 } from '@/shared/types';
 import {
   appendLocalAgentLog,
@@ -88,13 +92,15 @@ export class AutonomousExecutionEngine {
     if (
       saved.status === 'running' ||
       saved.status === 'planning' ||
-      saved.status === 'recovering'
+      saved.status === 'recovering' ||
+      saved.status === 'waiting_provider_fallback'
     ) {
       // Service worker restarted mid-execution: reconcile honestly and ask user before resuming
       let geminiMessage = '';
       try {
         const settings = await loadSettings();
-        if (settings.ai.mode === 'gemini_web') {
+        const mode = saved.activeReasoningMode ?? settings.ai.mode;
+        if (mode === 'gemini_web') {
           const gStatus = await this.deps.geminiBridge.checkStatus(
             saved.geminiTabId ?? settings.ai.geminiWeb.preferredTabId
           );
@@ -114,8 +120,13 @@ export class AutonomousExecutionEngine {
             saved.targetTabId,
             saved.parsedInstructions.aiCommunicationRules.maxContextChars
           );
-          if (lastCp.outcome === 'pending' && (currentObs.url !== lastCp.urlBefore || currentObs.domSignature !== lastCp.domSignatureBefore)) {
-            reconciliationNote = `Observed page change since checkpoint (${lastCp.actionType ?? 'step'} may have already taken effect).`;
+          if (
+            lastCp.outcome === 'pending' &&
+            (currentObs.url !== lastCp.urlBefore || currentObs.domSignature !== lastCp.domSignatureBefore)
+          ) {
+            reconciliationNote = `Observed page change since checkpoint (${lastCp.actionType ?? 'step'} may have already taken effect). Inspect page state before retrying.`;
+          } else if (lastCp.outcome === 'pending' && lastCp.consequential) {
+            reconciliationNote = `Interrupted while consequential step (${lastCp.actionType ?? 'step'}) was in flight; state will be re-inspected on Resume before repeating.`;
           }
         } catch {
           // Target tab unavailable during startup
@@ -134,10 +145,14 @@ export class AutonomousExecutionEngine {
       this.state = {
         ...saved,
         checkpoints: saved.checkpoints ?? [],
+        pendingProviderFallback: null,
         status: 'paused_ambiguous',
         blockerReason:
           reconciliationNote ||
           'Extension restarted while a task was active. Inspect browser state and click Resume to continue safely.',
+        recoveryNotes: reconciliationNote
+          ? [...(saved.recoveryNotes ?? []), reconciliationNote].slice(-20)
+          : (saved.recoveryNotes ?? []),
         activityLog: [...saved.activityLog, log].slice(-MAX_AGENT_ACTIVITY_LOGS),
         updatedAt: Date.now(),
       };
@@ -190,13 +205,161 @@ export class AutonomousExecutionEngine {
     if (typeof chrome === 'undefined' || !chrome.alarms) return;
     if (active) {
       try {
-        chrome.alarms.create(KEEPALIVE_ALARM_NAME, { periodInMinutes: 0.4 });
+        // Chrome 120+ requires alarm periodInMinutes >= 0.5 (30 seconds)
+        chrome.alarms.create(KEEPALIVE_ALARM_NAME, { periodInMinutes: 0.5 });
       } catch {
         // Ignore in test environments
       }
     } else {
       void chrome.alarms.clear(KEEPALIVE_ALARM_NAME).catch(() => undefined);
     }
+  }
+
+  private recordTabObservation(observation: PageObservation): Record<number, TabObservationSummary> {
+    const existing = { ...(this.state?.tabObservations ?? {}) };
+    existing[observation.tabId] = {
+      tabId: observation.tabId,
+      url: observation.url,
+      title: observation.title,
+      summary: observation.visibleTextSummary.slice(0, 600),
+      capturedAt: Date.now(),
+    };
+    const entries = Object.values(existing)
+      .sort((a, b) => b.capturedAt - a.capturedAt)
+      .slice(0, 6);
+    const bounded: Record<number, TabObservationSummary> = {};
+    for (const item of entries) {
+      bounded[item.tabId] = item;
+    }
+    return bounded;
+  }
+
+  private findConfiguredFallback(
+    settings: ExtensionSettings,
+    errorCode: string
+  ): Omit<PendingProviderFallback, 'id' | 'createdAt' | 'reason'> | null {
+    const fallbackEligibleErrors = new Set([
+      'GEMINI_TAB_NOT_FOUND',
+      'GEMINI_AUTH_REQUIRED',
+      'GEMINI_AUTH_EXPIRED',
+      'GEMINI_CAPTCHA_BLOCKED',
+      'GEMINI_UI_CHANGED',
+      'GEMINI_RATE_LIMITED',
+      'GEMINI_TIMEOUT',
+    ]);
+    if (!fallbackEligibleErrors.has(errorCode)) return null;
+
+    if (settings.ai.local.endpoint.trim() && settings.ai.local.model.trim()) {
+      return {
+        failedMode: 'gemini_web',
+        suggestedMode: 'local',
+        endpoint: settings.ai.local.endpoint.trim(),
+        model: settings.ai.local.model.trim(),
+        requiresDataDisclosure: false,
+      };
+    }
+
+    if (
+      settings.ai.cloud.endpoint.trim() &&
+      settings.ai.cloud.model.trim() &&
+      settings.ai.cloud.apiKey.trim()
+    ) {
+      return {
+        failedMode: 'gemini_web',
+        suggestedMode: 'cloud',
+        endpoint: settings.ai.cloud.endpoint.trim(),
+        model: settings.ai.cloud.model.trim(),
+        requiresDataDisclosure: true,
+      };
+    }
+
+    return null;
+  }
+
+  private async completeWithAiClient(
+    settings: ExtensionSettings,
+    mode: 'local' | 'cloud',
+    prompt: string
+  ): Promise<string> {
+    const aiRes = await this.deps.aiClient.complete({
+      requestId: makeId('agent-ai'),
+      aiSettings: {
+        ...settings.ai,
+        mode,
+      },
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are an autonomous browser agent planner and step reasoner. Always respond with valid JSON matching the requested schema.',
+        },
+        { role: 'user', content: prompt },
+      ],
+      stream: false,
+      signal: this.runAbortController?.signal,
+    });
+    if (this.state) {
+      this.state = { ...this.state, lastSuccessfulResponseAt: Date.now() };
+    }
+    return aiRes.content;
+  }
+
+  private async offerProviderFallback(
+    settings: ExtensionSettings,
+    err: CodePilotError
+  ): Promise<'local' | 'cloud' | null> {
+    if (!this.state) return null;
+    const candidate = this.findConfiguredFallback(settings, err.code);
+    if (!candidate) return null;
+
+    const fallbackId = makeId('fallback');
+    const prevStatus = this.state.status;
+    this.state = {
+      ...this.state,
+      status: 'waiting_provider_fallback',
+      pendingProviderFallback: {
+        id: fallbackId,
+        reason: err.message,
+        ...candidate,
+        createdAt: Date.now(),
+      },
+      updatedAt: Date.now(),
+    };
+    await this.logActivity({
+      phase: 'waiting_approval',
+      level: 'warn',
+      title: `Gemini unavailable — awaiting fallback approval (${candidate.suggestedMode})`,
+      detail: `${err.message} Configured fallback: ${candidate.suggestedMode === 'local' ? `Local AI (${candidate.model})` : `Cloud API (${candidate.model})`}.`,
+      settings,
+    });
+
+    const approved = await this.waitForProviderFallbackResolution(fallbackId);
+    if (!this.state) return null;
+    if (!approved) {
+      this.state = {
+        ...this.state,
+        pendingProviderFallback: null,
+        status: this.state.status === 'stopped' ? 'stopped' : 'paused',
+        blockerReason: err.message,
+      };
+      await this.persistState();
+      return null;
+    }
+
+    this.state = {
+      ...this.state,
+      status: prevStatus === 'planning' ? 'planning' : 'running',
+      pendingProviderFallback: null,
+      activeReasoningMode: candidate.suggestedMode,
+    };
+    await this.logActivity({
+      phase: 'connecting_gemini',
+      level: 'info',
+      title: `Switched session reasoning to ${candidate.suggestedMode} fallback`,
+      detail: `Using ${candidate.model} @ ${candidate.endpoint}`,
+      settings,
+    });
+    return candidate.suggestedMode;
   }
 
   private async requestReasoning(params: {
@@ -215,7 +378,9 @@ export class AutonomousExecutionEngine {
       params.settings.ai.geminiWeb.sharingPolicy === 'ask_before_send' ||
       params.instructions.aiCommunicationRules.requirePreviewBeforeSend;
 
-    if (params.settings.ai.mode === 'gemini_web' && needsPreview) {
+    const currentMode: AIProviderMode = this.state.activeReasoningMode ?? params.settings.ai.mode;
+
+    if (currentMode === 'gemini_web' && needsPreview) {
       const previewId = makeId('preview');
       this.state = {
         ...this.state,
@@ -258,48 +423,96 @@ export class AutonomousExecutionEngine {
     };
     await this.persistState();
 
-    if (params.settings.ai.mode === 'gemini_web') {
+    if (currentMode === 'gemini_web') {
       const preferredTab =
         this.state.geminiTabId ?? params.settings.ai.geminiWeb.preferredTabId;
-      const result = await this.deps.geminiBridge.sendPrompt({
-        prompt: params.prompt,
-        preferredTabId: preferredTab,
-        startNewChat: params.startNewChat,
-        timeoutMs: params.settings.ai.geminiWeb.responseTimeoutMs,
-      });
-      if (this.state) {
-        this.state = {
-          ...this.state,
-          geminiTabId: result.tabId,
-          lastSuccessfulResponseAt: Date.now(),
-        };
+      try {
+        const result = await this.deps.geminiBridge.sendPrompt({
+          prompt: params.prompt,
+          preferredTabId: preferredTab,
+          startNewChat: params.startNewChat,
+          timeoutMs: params.settings.ai.geminiWeb.responseTimeoutMs,
+        });
+        if (this.state) {
+          this.state = {
+            ...this.state,
+            geminiTabId: result.tabId,
+            lastSuccessfulResponseAt: Date.now(),
+          };
+        }
+        return result.text;
+      } catch (err) {
+        const serialized = serializeError(err, 'GEMINI');
+        const cpErr = new CodePilotError(
+          serialized.category,
+          serialized.code,
+          serialized.message,
+          { details: serialized.details, recoverable: serialized.recoverable, cause: err }
+        );
+        const approvedFallback = await this.offerProviderFallback(params.settings, cpErr);
+        if (!approvedFallback) {
+          throw cpErr;
+        }
+        return this.completeWithAiClient(params.settings, approvedFallback, params.prompt);
       }
-      return result.text;
     }
 
     // Secondary configured OpenAI-compatible AI provider (LM Studio or Cloud API)
-    const aiRes = await this.deps.aiClient.complete({
-      requestId: makeId('agent-ai'),
-      aiSettings: params.settings.ai,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are an autonomous browser agent planner and step reasoner. Always respond with valid JSON matching the requested schema.',
-        },
-        { role: 'user', content: params.prompt },
-      ],
-      stream: false,
-      signal: this.runAbortController?.signal,
-    });
-    if (this.state) {
-      this.state = { ...this.state, lastSuccessfulResponseAt: Date.now() };
-    }
-    return aiRes.content;
+    return this.completeWithAiClient(
+      params.settings,
+      currentMode === 'cloud' ? 'cloud' : 'local',
+      params.prompt
+    );
   }
 
   private contextPreviewResolver: ((approved: boolean) => void) | null = null;
   private approvalResolver: ((approved: boolean) => void) | null = null;
+  private providerFallbackResolver: ((approved: boolean) => void) | null = null;
+
+  private waitForProviderFallbackResolution(fallbackId: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const abortHandler = () => {
+        if (this.state?.pendingProviderFallback?.id === fallbackId) {
+          this.providerFallbackResolver = null;
+          resolve(false);
+        }
+      };
+      this.runAbortController?.signal.addEventListener('abort', abortHandler, { once: true });
+      this.providerFallbackResolver = (approved: boolean) => {
+        this.runAbortController?.signal.removeEventListener('abort', abortHandler);
+        this.providerFallbackResolver = null;
+        resolve(approved);
+      };
+    });
+  }
+
+  public async resolveProviderFallback(approved: boolean): Promise<AutonomousSessionState | null> {
+    if (this.providerFallbackResolver) {
+      this.providerFallbackResolver(approved);
+    } else if (this.state?.status === 'waiting_provider_fallback') {
+      const fallback = this.state.pendingProviderFallback;
+      if (!approved || !fallback) {
+        this.state = {
+          ...this.state,
+          pendingProviderFallback: null,
+          status: 'paused',
+          blockerReason: fallback?.reason ?? 'User declined switching to fallback AI provider.',
+        };
+        await this.persistState();
+      } else {
+        this.state = {
+          ...this.state,
+          pendingProviderFallback: null,
+          activeReasoningMode: fallback.suggestedMode,
+          status: this.state.plan ? 'running' : 'planning',
+          blockerReason: undefined,
+        };
+        await this.persistState();
+        await this.resume();
+      }
+    }
+    return this.state;
+  }
 
   private waitForContextPreviewResolution(previewId: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -386,14 +599,33 @@ export class AutonomousExecutionEngine {
     this.scheduleKeepalive(true);
     try {
       const targetTabId = this.state?.targetTabId;
-      if (typeof targetTabId === 'number') {
+      if (typeof targetTabId === 'number' && this.state) {
+        const cp: ExecutionCheckpoint = {
+          checkpointId: makeId('cp'),
+          timestamp: Date.now(),
+          taskId: action.taskId,
+          phase: 'executing_action',
+          actionType: action.type,
+          consequential: ['click', 'type', 'press_key', 'navigate', 'open_tab', 'close_tab', 'insert_code', 'select_option'].includes(
+            action.type
+          ),
+          urlBefore: this.state.lastObservation?.url ?? '',
+          domSignatureBefore: this.state.lastObservation?.domSignature ?? '',
+          outcome: 'pending',
+        };
+        this.state = {
+          ...this.state,
+          checkpoints: [...(this.state.checkpoints ?? []), cp].slice(-50),
+        };
+        await this.persistState();
+
         const result = await this.deps.tabController.executeAction({
           tabId: targetTabId,
           action,
           insertCodeViaMainWorld: this.deps.insertCodeViaMainWorld,
           enableScreenshots: settings.agent.enableScreenshots,
         });
-        await this.recordActionOutcome(action, result, settings);
+        await this.recordActionOutcome(action, result, settings, cp.checkpointId);
       }
       await this.runLoop();
     } catch (err) {
@@ -455,9 +687,12 @@ export class AutonomousExecutionEngine {
       currentAction: null,
       pendingApproval: null,
       pendingContextPreview: null,
+      pendingProviderFallback: null,
+      activeReasoningMode: settings.ai.mode,
       activityLog: [],
       actionHistory: [],
       checkpoints: [],
+      tabObservations: {},
       retryCounters: {},
       totalActionsExecuted: 0,
       totalGeminiRequests: 0,
@@ -509,8 +744,9 @@ export class AutonomousExecutionEngine {
     this.scheduleKeepalive(true);
 
     try {
-      // Check Gemini readiness before planning
-      if (settings.ai.mode === 'gemini_web') {
+      // Check Gemini readiness before planning (offering configured fallback if unavailable)
+      const activeMode = this.state.activeReasoningMode ?? settings.ai.mode;
+      if (activeMode === 'gemini_web') {
         await this.logActivity({
           phase: 'connecting_gemini',
           level: 'info',
@@ -519,13 +755,18 @@ export class AutonomousExecutionEngine {
         });
         const gStatus = await this.deps.geminiBridge.checkStatus(this.state.geminiTabId);
         if (!gStatus.authenticated || !gStatus.interfaceReady) {
-          throw new CodePilotError(
+          const gErr = new CodePilotError(
             'GEMINI',
             gStatus.errorCode ?? 'GEMINI_AUTH_REQUIRED',
             gStatus.errorMessage ?? 'Gemini browser session is not ready.'
           );
+          const approvedFallback = await this.offerProviderFallback(settings, gErr);
+          if (!approvedFallback) {
+            throw gErr;
+          }
+        } else {
+          this.state = { ...this.state, geminiTabId: gStatus.tabId };
         }
-        this.state = { ...this.state, geminiTabId: gStatus.tabId };
       }
 
       // Inspect initial target page observation
@@ -542,7 +783,11 @@ export class AutonomousExecutionEngine {
             this.state.targetTabId,
             this.state.parsedInstructions.aiCommunicationRules.maxContextChars
           );
-          this.state = { ...this.state, lastObservation: initialObservation };
+          this.state = {
+            ...this.state,
+            lastObservation: initialObservation,
+            tabObservations: this.recordTabObservation(initialObservation),
+          };
           await this.persistState();
         } catch {
           // If target tab is currently restricted or blank, planning can still propose navigation
@@ -673,7 +918,11 @@ export class AutonomousExecutionEngine {
         this.state.targetTabId!,
         this.state.parsedInstructions.aiCommunicationRules.maxContextChars
       );
-      this.state = { ...this.state, lastObservation: observation };
+      this.state = {
+        ...this.state,
+        lastObservation: observation,
+        tabObservations: this.recordTabObservation(observation),
+      };
       await this.persistState();
 
       if (this.state.status !== 'running' || this.runAbortController?.signal.aborted) break;
@@ -688,6 +937,7 @@ export class AutonomousExecutionEngine {
       });
 
       if (!this.state.plan) break;
+      const openTabs: BrowserTabInfo[] = await this.deps.tabController.listTabs().catch(() => []);
       const stepPrompt = buildNextActionPrompt({
         objective: this.state.objective,
         instructions: this.state.parsedInstructions,
@@ -697,6 +947,8 @@ export class AutonomousExecutionEngine {
         recentHistory: this.state.actionHistory,
         lastResult: this.state.lastSuccessfulAction,
         recoveryFeedback: this.lastRecoveryFeedback,
+        openTabs,
+        tabObservations: this.state.tabObservations,
       });
       this.lastRecoveryFeedback = undefined;
 
@@ -861,6 +1113,7 @@ export class AutonomousExecutionEngine {
             id: approvalId,
             taskId: nextTask.id,
             action,
+            actionCategory: classifyActionCategory(action, observation),
             reason: decision.approvalReason ?? 'Action requires explicit user approval.',
             targetUrl: action.url ?? observation.url,
             createdAt: Date.now(),
@@ -912,7 +1165,7 @@ export class AutonomousExecutionEngine {
         taskId: nextTask.id,
         phase: 'executing_action',
         actionType: action.type,
-        consequential: ['click', 'type', 'press_key', 'navigate', 'insert_code', 'select_option'].includes(
+        consequential: ['click', 'type', 'press_key', 'navigate', 'open_tab', 'close_tab', 'insert_code', 'select_option'].includes(
           action.type
         ),
         urlBefore: observation.url,
@@ -976,8 +1229,18 @@ export class AutonomousExecutionEngine {
         : cp
     );
 
+    const resData =
+      result.data && typeof result.data === 'object'
+        ? (result.data as { newTargetTabId?: number | null })
+        : null;
+    const nextTargetTabId =
+      resData && ('newTargetTabId' in resData)
+        ? resData.newTargetTabId ?? null
+        : this.state.targetTabId;
+
     this.state = {
       ...this.state,
+      targetTabId: nextTargetTabId,
       actionHistory: [...this.state.actionHistory, historyEntry].slice(-100),
       checkpoints: updatedCheckpoints,
       totalActionsExecuted: this.state.totalActionsExecuted + 1,
@@ -1035,6 +1298,7 @@ export class AutonomousExecutionEngine {
 
     let completed = isPlanComplete(activePlan);
     let summary = 'All planned tasks completed.';
+    let remainingGaps: string[] = [];
 
     try {
       const verifyRaw = await this.requestReasoning({
@@ -1048,6 +1312,7 @@ export class AutonomousExecutionEngine {
       const latestPlan = this.state?.plan ?? activePlan;
       completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
       summary = parsed.summary;
+      remainingGaps = parsed.remainingGaps;
     } catch {
       // If verification prompt fails after all tasks succeeded, report honest task completion summary
     }
@@ -1060,6 +1325,12 @@ export class AutonomousExecutionEngine {
       status: completed ? 'completed' : 'paused',
       completedAt: completed ? Date.now() : undefined,
       finalSummary: summary,
+      finalVerification: {
+        objectiveCompleted: completed,
+        summary,
+        remainingGaps,
+        verifiedAt: Date.now(),
+      },
       blockerReason: completed ? undefined : summary,
       plan: {
         ...planForUpdate,
@@ -1210,6 +1481,17 @@ export class AutonomousExecutionEngine {
     const settings = await loadSettings();
     this.runAbortController = new AbortController();
 
+    const cps = this.state.checkpoints ?? [];
+    const lastCp = cps[cps.length - 1];
+    if (
+      this.state.status === 'paused_ambiguous' ||
+      (lastCp && lastCp.outcome === 'pending' && lastCp.consequential)
+    ) {
+      this.lastRecoveryFeedback =
+        `IDEMPOTENCY / RECOVERY CHECK: Session paused around "${lastCp?.actionType ?? 'step'}" @ ${lastCp?.urlBefore ?? 'unknown URL'}. ` +
+        'Inspect the current DOM and URL carefully before repeating any consequential action; if completionCriteria is already satisfied, return type="complete_task".';
+    }
+
     // Unblock blocked tasks if user manually resolved blocker and clicked Resume
     let nextPlan = this.state.plan;
     if (nextPlan) {
@@ -1297,6 +1579,7 @@ export class AutonomousExecutionEngine {
       status: 'stopped',
       pendingApproval: null,
       pendingContextPreview: null,
+      pendingProviderFallback: null,
       currentAction: null,
       blockerReason: reason,
       completedAt: Date.now(),

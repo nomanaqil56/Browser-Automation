@@ -300,6 +300,9 @@ export interface SerializedAppError {
 
 export type BrowserActionType =
   | 'navigate'
+  | 'open_tab'
+  | 'switch_tab'
+  | 'close_tab'
   | 'click'
   | 'type'
   | 'press_key'
@@ -318,6 +321,8 @@ export type BrowserActionType =
   | 'ask_user'
   | 'fail_task';
 
+export type ActionCategory = 'read_only' | 'reversible' | 'sensitive' | 'irreversible' | 'prohibited';
+
 export interface ElementLocator {
   accessibleName?: string;
   label?: string;
@@ -327,6 +332,7 @@ export interface ElementLocator {
   testId?: string;
   selector?: string;
   domHint?: string;
+  containerHint?: string;
   index?: number;
 }
 
@@ -337,6 +343,8 @@ export interface ProposedAction {
   rationale: string;
   target?: ElementLocator;
   url?: string;
+  tabId?: number;
+  tabTitle?: string;
   text?: string;
   key?: string;
   modifiers?: Array<'ctrl' | 'alt' | 'shift' | 'meta'>;
@@ -372,6 +380,8 @@ export interface InteractiveElementDescriptor {
   readOnly: boolean;
   visible: boolean;
   selectorHint: string;
+  containerContext?: string;
+  value?: string;
 }
 
 export interface PageObservation {
@@ -509,6 +519,7 @@ export type AgentSessionStatus =
   | 'paused'
   | 'waiting_approval'
   | 'waiting_context_preview'
+  | 'waiting_provider_fallback'
   | 'paused_ambiguous'
   | 'recovering'
   | 'completed'
@@ -543,9 +554,36 @@ export interface PendingApprovalRequest {
   id: string;
   taskId: string;
   action: ProposedAction;
+  actionCategory?: ActionCategory;
   reason: string;
   targetUrl: string;
   createdAt: number;
+}
+
+export interface PendingProviderFallback {
+  id: string;
+  reason: string;
+  failedMode: AIProviderMode;
+  suggestedMode: 'local' | 'cloud';
+  endpoint: string;
+  model: string;
+  requiresDataDisclosure: boolean;
+  createdAt: number;
+}
+
+export interface TabObservationSummary {
+  tabId: number;
+  url: string;
+  title: string;
+  summary: string;
+  capturedAt: number;
+}
+
+export interface FinalVerificationReport {
+  objectiveCompleted: boolean;
+  summary: string;
+  remainingGaps: string[];
+  verifiedAt: number;
 }
 
 export interface PendingContextPreview {
@@ -590,9 +628,12 @@ export interface AutonomousSessionState {
   currentAction: ProposedAction | null;
   pendingApproval: PendingApprovalRequest | null;
   pendingContextPreview: PendingContextPreview | null;
+  pendingProviderFallback?: PendingProviderFallback | null;
+  activeReasoningMode?: AIProviderMode;
   activityLog: ActivityLogEntry[];
   actionHistory: ActionHistoryRecord[];
   checkpoints: ExecutionCheckpoint[];
+  tabObservations?: Record<number, TabObservationSummary>;
   retryCounters: Record<string, number>;
   totalActionsExecuted: number;
   totalGeminiRequests: number;
@@ -602,6 +643,7 @@ export interface AutonomousSessionState {
   recoveryNotes: string[];
   blockerReason?: string;
   finalSummary?: string;
+  finalVerification?: FinalVerificationReport;
   createdAt: number;
   updatedAt: number;
   startedAt?: number;
@@ -655,6 +697,7 @@ export type MessageType =
   | 'AGENT_GET_STATE'
   | 'AGENT_RESOLVE_APPROVAL'
   | 'AGENT_RESOLVE_CONTEXT_PREVIEW'
+  | 'AGENT_RESOLVE_PROVIDER_FALLBACK'
   | 'AGENT_UPDATE_AGENT_MD'
   | 'AGENT_GET_AGENT_MD'
   | 'AGENT_STATE_CHANGED';

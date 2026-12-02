@@ -64,6 +64,7 @@ interface DashboardPageProps {
   onClearAgentSession: () => Promise<void>;
   onResolveApproval: (approved: boolean) => Promise<void>;
   onResolveContextPreview: (approved: boolean) => Promise<void>;
+  onResolveProviderFallback?: (approved: boolean) => Promise<void>;
   onReadProblem: () => Promise<void>;
   onSelectLanguage: (lang: SupportedLanguage) => Promise<void>;
   onSaveProblem: (problem: ExtractedProblem) => Promise<void>;
@@ -96,6 +97,7 @@ function getAgentStatusChip(status: AutonomousSessionState['status'] | undefined
       return { label: 'Recovering', classes: 'border-amber-500/40 bg-amber-500/15 text-amber-300' };
     case 'waiting_approval':
     case 'waiting_context_preview':
+    case 'waiting_provider_fallback':
     case 'paused_ambiguous':
       return { label: 'Needs Input', classes: 'border-amber-500/50 bg-amber-500/15 text-amber-300' };
     case 'paused':
@@ -136,6 +138,7 @@ export function DashboardPage({
   onClearAgentSession,
   onResolveApproval,
   onResolveContextPreview,
+  onResolveProviderFallback,
   onReadProblem,
   onSelectLanguage,
   onSaveProblem,
@@ -151,6 +154,8 @@ export function DashboardPage({
   const [taskInput, setTaskInput] = useState('');
   const [startUrlInput, setStartUrlInput] = useState('');
   const [showDebugPanel, setShowDebugPanel] = useState(false);
+  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
+  const [activityView, setActivityView] = useState<'feed' | 'timeline'>('feed');
   const isDark = theme === 'dark';
 
   const cardCls = `rounded-lg border p-3 ${
@@ -184,7 +189,8 @@ export function DashboardPage({
     agentState?.status === 'paused' ||
     agentState?.status === 'paused_ambiguous' ||
     agentState?.status === 'waiting_approval' ||
-    agentState?.status === 'waiting_context_preview';
+    agentState?.status === 'waiting_context_preview' ||
+    agentState?.status === 'waiting_provider_fallback';
 
   const statusChip = getAgentStatusChip(agentState?.status);
   const nonGeminiTabs = browserTabs.filter((t) => !t.isGemini);
@@ -528,11 +534,57 @@ export function DashboardPage({
         </div>
       )}
 
+      {agentState?.pendingProviderFallback && onResolveProviderFallback && (
+        <div
+          data-testid="provider-fallback-card"
+          className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 space-y-2 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+            <AlertTriangle className="h-4 w-4" />
+            <span>
+              Gemini Unavailable — Fallback AI ({agentState.pendingProviderFallback.suggestedMode.toUpperCase()}) Available
+            </span>
+          </div>
+          <p className="text-[11px] text-amber-100">{agentState.pendingProviderFallback.reason}</p>
+          <p className="text-[10px] font-mono text-slate-300 break-all">
+            Fallback: {agentState.pendingProviderFallback.model} @ {agentState.pendingProviderFallback.endpoint}
+          </p>
+          {agentState.pendingProviderFallback.requiresDataDisclosure && (
+            <p className="text-[10px] text-amber-200">
+              Privacy Notice: Approving Cloud fallback will send page observations and task context to your configured Cloud AI provider.
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void onResolveProviderFallback(true)}
+              className="flex-1 rounded bg-sky-600 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500"
+            >
+              Approve Fallback & Continue
+            </button>
+            <button
+              type="button"
+              onClick={() => void onResolveProviderFallback(false)}
+              className="flex-1 rounded border border-slate-700 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+            >
+              Decline & Pause
+            </button>
+          </div>
+        </div>
+      )}
+
       {agentState?.pendingApproval && (
         <div className="rounded-lg border border-sky-500/50 bg-sky-500/10 p-3 space-y-2 text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-sky-300">
-            <AlertTriangle className="h-4 w-4" />
-            <span>User Approval Required: {agentState.pendingApproval.action.type}</span>
+          <div className="flex items-center justify-between gap-2 font-semibold text-sky-300">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4" />
+              <span>User Approval Required: {agentState.pendingApproval.action.type}</span>
+            </span>
+            {agentState.pendingApproval.actionCategory && (
+              <span className="rounded border border-sky-400/40 bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9px] uppercase">
+                {agentState.pendingApproval.actionCategory}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-200">{agentState.pendingApproval.reason}</p>
           <p className="text-[10px] font-mono text-slate-400 break-all">
@@ -560,20 +612,78 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* Blocker / Final Summary Banner */}
+      {/* Blocker / Recovery & Structured Completion Report */}
       {agentState?.blockerReason && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-          <span className="font-semibold">Status Note: </span>
-          {agentState.blockerReason}
+        <div
+          data-testid="recovery-blocker-panel"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1 text-[11px] text-amber-200"
+        >
+          <div>
+            <span className="font-semibold">Status Note / Recovery: </span>
+            {agentState.blockerReason}
+          </div>
+          {agentState.recoveryNotes && agentState.recoveryNotes.length > 0 && (
+            <div className="text-[10px] text-amber-100/80">
+              Latest recovery log: {agentState.recoveryNotes[agentState.recoveryNotes.length - 1]}
+            </div>
+          )}
         </div>
       )}
 
-      {agentState?.finalSummary && agentState.status === 'completed' && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
-          <span className="font-semibold">Completed: </span>
-          {agentState.finalSummary}
-        </div>
-      )}
+      {agentState &&
+        (agentState.status === 'completed' ||
+          agentState.status === 'failed' ||
+          agentState.status === 'stopped') && (
+          <div
+            data-testid="completion-report-card"
+            className={`rounded-lg border p-2.5 space-y-1.5 text-[11px] ${
+              agentState.status === 'completed'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            <div className="font-semibold">
+              {agentState.status === 'completed'
+                ? 'Completed Report'
+                : agentState.status === 'stopped'
+                  ? 'Execution Stopped Report'
+                  : 'Execution Failed Report'}
+            </div>
+            {(agentState.finalVerification?.summary ?? agentState.finalSummary) && (
+              <p>
+                <span className="font-semibold">Verified Summary: </span>
+                {agentState.finalVerification?.summary ?? agentState.finalSummary}
+              </p>
+            )}
+            <div className="text-[10px] opacity-90">
+              Accomplished: {completedCount}/{tasks.length} task(s) · Not accomplished:{' '}
+              {failedCount + pendingCount} remaining
+            </div>
+            {agentState.finalVerification &&
+              agentState.finalVerification.remainingGaps.length > 0 && (
+                <div className="text-[10px] text-amber-200">
+                  Remaining gaps: {agentState.finalVerification.remainingGaps.join('; ')}
+                </div>
+              )}
+            {(() => {
+              const visitedUrls = [
+                ...new Set(
+                  [
+                    ...(agentState.checkpoints ?? []).map((cp) => cp.urlBefore),
+                    ...Object.values(agentState.tabObservations ?? {}).map((t) => t.url),
+                    agentState.lastObservation?.url ?? '',
+                  ].filter((u) => /^https?:\/\//i.test(u))
+                ),
+              ].slice(0, 4);
+              if (visitedUrls.length === 0) return null;
+              return (
+                <div className="text-[10px] opacity-85 truncate">
+                  Pages inspected: {visitedUrls.join(' · ')}
+                </div>
+              );
+            })()}
+          </div>
+        )}
 
       {/* 4. EXECUTION PANEL */}
       {agentState && (
@@ -657,6 +767,7 @@ export function DashboardPage({
             <div className="space-y-1.5">
               {tasks.map((task) => {
                 const isCurrent = task.id === agentState.currentTaskId;
+                const isInspected = inspectedTaskId === task.id;
                 return (
                   <div
                     key={task.id}
@@ -668,7 +779,11 @@ export function DashboardPage({
                           : 'border-slate-200 bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setInspectedTaskId(isInspected ? null : task.id)}
+                      className="w-full text-left flex items-start justify-between gap-2"
+                    >
                       <div className="flex items-start gap-1.5 min-w-0">
                         {task.status === 'completed' ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400 mt-0.5" />
@@ -697,7 +812,30 @@ export function DashboardPage({
                       <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
                         {task.status}
                       </span>
-                    </div>
+                    </button>
+                    {isInspected && (
+                      <div
+                        data-testid={`task-inspector-${task.id}`}
+                        className="mt-2 border-t border-slate-800/80 pt-1.5 space-y-0.5 text-[10px] text-slate-300"
+                      >
+                        <div>
+                          Method: <span className="font-mono">{task.executionMethod}</span> · Priority:{' '}
+                          <span className="font-mono">{task.priority}</span> · Attempts:{' '}
+                          <span className="font-mono">
+                            {task.retryPolicy.attempts}/{task.retryPolicy.maxRetries}
+                          </span>
+                        </div>
+                        <div>
+                          Dependencies:{' '}
+                          <span className="font-mono">
+                            {task.dependencies.length > 0 ? task.dependencies.join(', ') : 'None'}
+                          </span>
+                        </div>
+                        {task.resultSummary && (
+                          <div className="text-emerald-300">Result: {task.resultSummary}</div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -706,14 +844,35 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* 5. LIVE AGENT ACTIVITY */}
+      {/* 5. LIVE AGENT ACTIVITY & EXECUTION TIMELINE */}
       {agentState && agentState.activityLog.length > 0 && (
         <div className={cardCls + ' space-y-2'}>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold">Agent Activity</span>
-            <span className="text-[10px] text-slate-400">
+            <div className="inline-flex rounded border border-slate-700 overflow-hidden text-[10px]">
+              <button
+                type="button"
+                onClick={() => setActivityView('feed')}
+                className={`px-2 py-0.5 ${activityView === 'feed' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
+              >
+                Feed
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivityView('timeline')}
+                className={`px-2 py-0.5 ${activityView === 'timeline' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
+              >
+                Timeline ({(agentState.checkpoints ?? []).length})
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span>
               Actions: {agentState.totalActionsExecuted} · AI calls: {agentState.totalGeminiRequests} · Checkpoints: {(agentState.checkpoints ?? []).length}
             </span>
+            {agentState.activeReasoningMode && (
+              <span className="font-mono uppercase">{agentState.activeReasoningMode}</span>
+            )}
           </div>
           {agentState.lastSuccessfulResponseAt && (
             <div className="text-[10px] text-slate-400">
@@ -725,39 +884,72 @@ export function DashboardPage({
               })}
             </div>
           )}
-          <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-            {[...agentState.activityLog].reverse().map((entry) => (
-              <div
-                key={entry.id}
-                className={`rounded border px-2 py-1.5 text-[11px] ${
-                  entry.level === 'error'
-                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-                    : entry.level === 'warn'
-                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                      : entry.level === 'success'
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                        : isDark
-                          ? 'border-slate-800 bg-slate-950/50 text-slate-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-800'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium truncate">{entry.title}</span>
-                  <span className="shrink-0 inline-flex items-center gap-0.5 text-[9px] text-slate-400">
-                    <Clock className="h-2.5 w-2.5" />
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
+          {activityView === 'timeline' ? (
+            <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+              {(agentState.checkpoints ?? []).length === 0 ? (
+                <p className="text-[10px] text-slate-400">No execution checkpoints recorded yet.</p>
+              ) : (
+                (agentState.checkpoints ?? []).map((cp, idx) => (
+                  <div
+                    key={cp.checkpointId}
+                    className={`rounded border px-2 py-1.5 text-[10px] ${
+                      isDark ? 'border-slate-800 bg-slate-950/60 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold">
+                        #{idx + 1} {cp.actionType ?? cp.phase} ({cp.outcome})
+                      </span>
+                      <span className="text-[9px] text-slate-400">
+                        {new Date(cp.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-slate-400 truncate">
+                      Task: {cp.taskId ?? 'n/a'} · {cp.consequential ? 'Consequential' : 'Read/Safe'} · {cp.urlBefore}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+              {[...agentState.activityLog].reverse().map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`rounded border px-2 py-1.5 text-[11px] ${
+                    entry.level === 'error'
+                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                      : entry.level === 'warn'
+                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                        : entry.level === 'success'
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                          : isDark
+                            ? 'border-slate-800 bg-slate-950/50 text-slate-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium truncate">{entry.title}</span>
+                    <span className="shrink-0 inline-flex items-center gap-0.5 text-[9px] text-slate-400">
+                      <Clock className="h-2.5 w-2.5" />
+                      {new Date(entry.timestamp).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  {entry.detail && (
+                    <p className="text-[10px] opacity-85 mt-0.5 break-words">{entry.detail}</p>
+                  )}
                 </div>
-                {entry.detail && (
-                  <p className="text-[10px] opacity-85 mt-0.5 break-words">{entry.detail}</p>
-                )}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

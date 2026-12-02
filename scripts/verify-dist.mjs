@@ -26,6 +26,16 @@ function main() {
     throw new Error(`Expected manifest_version 3, got ${manifest.manifest_version}`);
   }
 
+  const minChrome = Number.parseInt(manifest.minimum_chrome_version ?? '0', 10);
+  if (!Number.isFinite(minChrome) || minChrome < 120) {
+    throw new Error(`Expected minimum_chrome_version >= 120, got "${manifest.minimum_chrome_version}"`);
+  }
+
+  const csp = manifest.content_security_policy?.extension_pages ?? '';
+  if (!csp.includes("script-src 'self'") || /unsafe-eval|https?:/i.test(csp)) {
+    throw new Error(`Unsafe MV3 extension_pages CSP: "${csp}"`);
+  }
+
   if (manifest.icons) {
     for (const iconPath of Object.values(manifest.icons)) {
       assertFile(iconPath);
@@ -71,7 +81,24 @@ function main() {
   assertFile('assets/workers/editor.worker.js');
   assertFile('assets/workers/ts.worker.js');
 
-  console.log('[Browser-Automation] dist/ manifest and all referenced files verified successfully.');
+  let totalBytes = 0;
+  const walkDist = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkDist(full);
+      } else {
+        if (/\.(map|test\.ts|test\.tsx|spec\.ts)$/i.test(entry.name) || entry.name.startsWith('.env')) {
+          throw new Error(`Disallowed dev/secret artifact found in dist/: ${full}`);
+        }
+        totalBytes += fs.statSync(full).size;
+      }
+    }
+  };
+  walkDist(DIST_DIR);
+
+  const mb = (totalBytes / (1024 * 1024)).toFixed(2);
+  console.log(`[Browser-Automation] dist/ manifest and all referenced files verified successfully (${mb} MB).`);
 }
 
 main();

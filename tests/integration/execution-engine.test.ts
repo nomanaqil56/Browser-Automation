@@ -321,4 +321,128 @@ describe('AutonomousExecutionEngine Integration', () => {
     expect(reconciled?.status).toBe('paused_ambiguous');
     expect(reconciled?.blockerReason).toMatch(/restarted/i);
   });
+
+  it('uses Chrome 120+ compliant 0.5 min alarm and offers permissioned AI fallback before switching providers', async () => {
+    const http = await import('node:http');
+    const doc = makeSimulatedPage();
+    const contentCtrl = createContentController(doc, 'http://127.0.0.1:4100/invoice');
+    const tabCtrl = new BrowserTabController();
+
+    let localStep = 0;
+    const localResponses = [
+      JSON.stringify({
+        objective: 'Fallback fill and verify',
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Complete via fallback',
+            priority: 'high',
+            dependencies: [],
+            executionMethod: 'verification',
+            completionCriteria: 'Verified complete',
+          },
+        ],
+      }),
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'complete_task',
+        rationale: 'Completed with local fallback model',
+        expectedOutcome: 'Done',
+      }),
+      JSON.stringify({
+        objectiveCompleted: true,
+        summary: 'Completed via approved Local AI fallback.',
+        remainingGaps: [],
+      }),
+    ];
+
+    const fallbackServer = http.createServer((_req, res) => {
+      const content = localResponses[localStep] ?? localResponses[localResponses.length - 1]!;
+      localStep++;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          model: 'local-fallback',
+          choices: [{ message: { content } }],
+        })
+      );
+    });
+
+    await new Promise<void>((resolve) => fallbackServer.listen(0, '127.0.0.1', () => resolve()));
+    const port = (fallbackServer.address() as { port: number }).port;
+
+    try {
+      const customSettings = structuredClone(DEFAULT_SETTINGS);
+      customSettings.ai.mode = 'gemini_web';
+      customSettings.ai.local.endpoint = `http://127.0.0.1:${port}/v1`;
+      customSettings.ai.local.model = 'local-fallback';
+      await saveSettings(customSettings);
+
+      vi.mocked(
+        chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+      ).mockResolvedValue([
+        { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true } as chrome.tabs.Tab,
+      ]);
+      vi.mocked(
+        chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+      ).mockResolvedValue(
+        { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true, status: 'complete' } as chrome.tabs.Tab
+      );
+      vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, msg) =>
+        contentCtrl.handleMessage(msg)
+      );
+
+      const signedOutGemini = {
+        checkStatus: vi.fn(async () => ({
+          state: 'unauthenticated' as const,
+          tabId: 90,
+          url: 'https://gemini.google.com/app',
+          title: 'Sign in',
+          authenticated: false,
+          interfaceReady: false,
+          isGenerating: false,
+          messageCount: 0,
+          lastCheckedAt: Date.now(),
+          errorCode: 'GEMINI_AUTH_REQUIRED',
+          errorMessage: 'Please sign in to Gemini.',
+        })),
+        sendPrompt: vi.fn(),
+        cancelPrompt: vi.fn(async () => true),
+      } as unknown as GeminiWebBridge;
+
+      const alarmSpy = vi.mocked(chrome.alarms.create);
+      alarmSpy.mockClear();
+
+      const engine = new AutonomousExecutionEngine({
+        geminiBridge: signedOutGemini,
+        tabController: tabCtrl,
+        aiClient: new AIClient(),
+      });
+
+      await engine.startTask({ objective: 'Run with fallback approval', targetTabId: 50 });
+
+      await vi.waitFor(
+        () => {
+          expect(engine.getState()?.status).toBe('waiting_provider_fallback');
+        },
+        { timeout: 5000 }
+      );
+
+      expect(alarmSpy).toHaveBeenCalledWith('browser-automation-keepalive', { periodInMinutes: 0.5 });
+      expect(engine.getState()?.pendingProviderFallback?.suggestedMode).toBe('local');
+      await engine.resolveProviderFallback(true);
+
+      await vi.waitFor(
+        () => {
+          expect(engine.getState()?.status).toBe('completed');
+        },
+        { timeout: 5000 }
+      );
+
+      expect(engine.getState()?.activeReasoningMode).toBe('local');
+      expect(engine.getState()?.finalVerification?.objectiveCompleted).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => fallbackServer.close(() => resolve()));
+    }
+  });
 });

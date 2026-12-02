@@ -12,7 +12,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "verify:dist": "node scripts/verify-dist.mjs"
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:browsers": "node scripts/verify-browsers.mjs",
+    "verify:security": "vitest run tests/unit/security.test.ts tests/unit/action-validator-guardrails.test.ts",
+    "ci": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:dist"
   },
   "dependencies": {
     "lucide-react": "^1.85.0",

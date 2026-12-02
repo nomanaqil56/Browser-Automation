@@ -31,6 +31,7 @@ export function classifyFailure(err: unknown): { kind: FailureKind; serialized: 
     case 'ELEMENT_NOT_FOUND':
     case 'ELEMENT_NOT_INTERACTABLE':
     case 'ELEMENT_NOT_EDITABLE':
+    case 'ELEMENT_AMBIGUOUS':
       return { kind: 'element_not_found', serialized };
     case 'GEMINI_TIMEOUT':
     case 'API_TIMEOUT':

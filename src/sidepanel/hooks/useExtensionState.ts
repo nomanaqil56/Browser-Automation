@@ -478,6 +478,14 @@ export function useExtensionState() {
     setAgentState(state);
   }, []);
 
+  const resolveAgentProviderFallback = useCallback(async (approved: boolean) => {
+    const state = await sendRuntimeMessage<AutonomousSessionState | null>({
+      type: 'AGENT_RESOLVE_PROVIDER_FALLBACK',
+      payload: { approved },
+    });
+    setAgentState(state);
+  }, []);
+
   const saveAgentMdText = useCallback(async (markdown: string) => {
     const saved = await saveAgentMarkdown(markdown);
     setAgentMd(saved.markdown);
@@ -926,6 +934,7 @@ export function useExtensionState() {
     clearAgentSession,
     resolveAgentApproval,
     resolveAgentContextPreview,
+    resolveAgentProviderFallback,
     saveAgentMdText,
     resetDefaultAgentMd,
     testConnection,

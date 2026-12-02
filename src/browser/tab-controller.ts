@@ -259,6 +259,85 @@ export class BrowserTabController {
       return this.navigateTab(tab.id!, action.url, action.timeoutMs ?? 15000);
     }
 
+    if (action.type === 'open_tab') {
+      if (!action.url) {
+        throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'open_tab action requires url.');
+      }
+      const created = await chrome.tabs.create({ url: action.url, active: true });
+      const newTabId = created.id!;
+      const settledTab = await this.waitForNavigation(newTabId, action.timeoutMs ?? 15000).catch(
+        () => created
+      );
+      const afterUrl = settledTab.url ?? created.url ?? action.url;
+      return {
+        ok: true,
+        actionType: 'open_tab',
+        summary: `Opened new tab #${newTabId} at ${afterUrl}`,
+        verifiedOutcome: Boolean(newTabId),
+        stateChanged: true,
+        data: { newTargetTabId: newTabId, title: settledTab.title ?? '' },
+        beforeUrl,
+        afterUrl,
+        timestamp: Date.now(),
+      };
+    }
+
+    if (action.type === 'switch_tab') {
+      const allTabs = await this.listTabs();
+      let candidate =
+        typeof action.tabId === 'number'
+          ? allTabs.find((t) => t.id === action.tabId)
+          : undefined;
+      if (!candidate && action.url) {
+        const needle = action.url.toLowerCase();
+        candidate = allTabs.find((t) => !t.isGemini && t.url.toLowerCase().includes(needle));
+      }
+      if (!candidate && action.tabTitle) {
+        const needle = action.tabTitle.toLowerCase();
+        candidate = allTabs.find((t) => !t.isGemini && t.title.toLowerCase().includes(needle));
+      }
+      if (!candidate) {
+        throw new CodePilotError(
+          'BROWSER',
+          'TAB_UNAVAILABLE',
+          `Could not find matching target tab to switch to (${action.tabId ?? action.tabTitle ?? action.url}).`
+        );
+      }
+      await chrome.tabs.update(candidate.id, { active: true });
+      if (typeof candidate.windowId === 'number' && chrome.windows?.update) {
+        await chrome.windows.update(candidate.windowId, { focused: true }).catch(() => undefined);
+      }
+      return {
+        ok: true,
+        actionType: 'switch_tab',
+        summary: `Switched target tab to #${candidate.id} (${candidate.title || candidate.url})`,
+        verifiedOutcome: true,
+        stateChanged: candidate.id !== tab.id,
+        data: { newTargetTabId: candidate.id, url: candidate.url, title: candidate.title },
+        beforeUrl,
+        afterUrl: candidate.url,
+        timestamp: Date.now(),
+      };
+    }
+
+    if (action.type === 'close_tab') {
+      const targetCloseId = typeof action.tabId === 'number' ? action.tabId : tab.id!;
+      await chrome.tabs.remove(targetCloseId);
+      const remaining = (await this.listTabs()).filter((t) => !t.isGemini && t.id !== targetCloseId);
+      const fallbackTab = remaining.find((t) => t.active) ?? remaining[0] ?? null;
+      return {
+        ok: true,
+        actionType: 'close_tab',
+        summary: `Closed tab #${targetCloseId}${fallbackTab ? `; switched active target to #${fallbackTab.id}` : ''}.`,
+        verifiedOutcome: true,
+        stateChanged: true,
+        data: { closedTabId: targetCloseId, newTargetTabId: fallbackTab?.id ?? null },
+        beforeUrl,
+        afterUrl: fallbackTab?.url ?? '',
+        timestamp: Date.now(),
+      };
+    }
+
     if (action.type === 'wait_for_navigation') {
       const updated = await this.waitForNavigation(tab.id!, action.timeoutMs ?? 12000);
       const afterUrl = updated.url ?? beforeUrl;

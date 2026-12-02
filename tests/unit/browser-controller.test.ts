@@ -3,6 +3,7 @@ import { GenericCodingAdapter } from '@/adapters/generic/generic-adapter';
 import { detectGuviWorkflowSafety } from '@/adapters/guvi/guvi-workflow';
 import {
   buildPageObservation,
+  collectInteractiveElements,
   executeDomAction,
   findElementByLocator,
 } from '@/content/browser-controller';
@@ -210,5 +211,160 @@ describe('Browser Controller & GUVI Workflow Safety', () => {
     );
     expect(restricted.mode).toBe('assessment_restricted');
     expect(restricted.isRestricted).toBe(true);
+  });
+
+  it('pierces open Shadow DOM, same-origin iframes, custom ARIA comboboxes, and resolves ambiguous elements by containerHint', async () => {
+    const doc = new DOMParser().parseFromString(
+      `<!doctype html>
+      <html>
+        <head><title>Complex App</title></head>
+        <body>
+          <section>
+            <h2>Starter Plan</h2>
+            <button type="button">Continue</button>
+          </section>
+          <section>
+            <h2>Pro Plan</h2>
+            <button type="button" id="pro-continue">Continue</button>
+          </section>
+          <div id="shadow-host"></div>
+          <div class="combobox-wrap">
+            <button id="priority-combo" type="button" role="combobox" aria-label="Priority" aria-controls="priority-list">Medium</button>
+            <ul id="priority-list" role="listbox" style="display:none">
+              <li role="option">Low</li>
+              <li role="option" id="opt-high">High</li>
+            </ul>
+          </div>
+          <div id="outcome"></div>
+        </body>
+      </html>`,
+      'text/html'
+    );
+
+    const shadowHost = doc.querySelector('#shadow-host')!;
+    const shadow = shadowHost.attachShadow({ mode: 'open' });
+    const shadowWrapper = doc.createElement('section');
+    shadowWrapper.innerHTML =
+      '<h3>Shadow Form</h3><label for="shadow-notes">Notes</label><input id="shadow-notes" type="text" /><button id="shadow-save" type="button">Save Shadow</button>';
+    shadow.appendChild(shadowWrapper);
+
+    const outcome = doc.querySelector('#outcome')!;
+    doc.querySelector('#pro-continue')!.addEventListener('click', () => {
+      outcome.textContent = 'Selected Pro Continue';
+    });
+    shadow.querySelector('#shadow-save')!.addEventListener('click', () => {
+      const val = (shadow.querySelector('#shadow-notes') as HTMLInputElement).value;
+      outcome.textContent = `Shadow:${val}`;
+    });
+
+    const comboBtn = doc.querySelector('#priority-combo') as HTMLButtonElement;
+    const comboList = doc.querySelector('#priority-list') as HTMLElement;
+    comboBtn.addEventListener('click', () => {
+      comboList.style.display = 'block';
+    });
+    doc.querySelector('#opt-high')!.addEventListener('click', () => {
+      comboBtn.textContent = 'High';
+      comboList.style.display = 'none';
+    });
+
+    const adapter = null;
+    const editorDetector = new EditorDetector();
+
+    const collected = collectInteractiveElements(doc, 60);
+    expect(collected.some((e) => e.label === 'Notes' && e.containerContext === 'Shadow Form')).toBe(true);
+
+    // Clicking ambiguous "Continue" without containerHint must throw ELEMENT_AMBIGUOUS
+    await expect(
+      executeDomAction({
+        doc,
+        url: 'http://127.0.0.1/complex',
+        tabId: 1,
+        adapter,
+        editorDetector,
+        action: {
+          actionId: 'a-ambig',
+          taskId: 't1',
+          type: 'click',
+          target: { text: 'Continue' },
+          rationale: 'Try ambiguous click',
+          expectedOutcome: 'Disambiguate',
+        },
+      })
+    ).rejects.toThrow(/ambiguous element match/i);
+
+    // Specifying containerHint resolves the exact Pro Plan button
+    const proClick = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/complex',
+      tabId: 1,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-pro',
+        taskId: 't1',
+        type: 'click',
+        target: { text: 'Continue', containerHint: 'Pro Plan' },
+        rationale: 'Pick Pro Plan button',
+        expectedOutcome: 'Pro selected',
+      },
+    });
+    expect(proClick.ok).toBe(true);
+    expect(outcome.textContent).toBe('Selected Pro Continue');
+
+    // Type + click inside open Shadow DOM
+    const shadowType = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/complex',
+      tabId: 1,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-st',
+        taskId: 't2',
+        type: 'type',
+        target: { label: 'Notes' },
+        text: 'Encapsulated',
+        rationale: 'Type in shadow input',
+        expectedOutcome: 'Shadow input updated',
+      },
+    });
+    expect(shadowType.ok).toBe(true);
+
+    await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/complex',
+      tabId: 1,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-sc',
+        taskId: 't2',
+        type: 'click',
+        target: { text: 'Save Shadow' },
+        rationale: 'Save shadow input',
+        expectedOutcome: 'Outcome updated',
+      },
+    });
+    expect(outcome.textContent).toBe('Shadow:Encapsulated');
+
+    // Custom ARIA combobox select_option
+    const comboRes = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/complex',
+      tabId: 1,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-combo',
+        taskId: 't3',
+        type: 'select_option',
+        target: { accessibleName: 'Priority', role: 'combobox' },
+        optionValue: 'High',
+        rationale: 'Select ARIA option High',
+        expectedOutcome: 'Priority set to High',
+      },
+    });
+    expect(comboRes.ok).toBe(true);
+    expect(comboBtn.textContent).toBe('High');
   });
 });

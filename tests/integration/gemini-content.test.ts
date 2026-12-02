@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createGeminiContentController } from '@/content/gemini-content';
+import { GeminiWebBridge } from '@/gemini/gemini-bridge';
 
 function buildAuthenticatedGeminiDoc(): Document {
   return new DOMParser().parseFromString(
@@ -135,5 +136,38 @@ describe('Gemini Web Content Bridge Integration', () => {
     });
     expect(res.ok).toBe(false);
     expect(res.error?.code).toBe('GEMINI_AUTH_EXPIRED');
+  });
+
+  it('prefers authenticated ready Gemini tab when multiple Gemini tabs are open', async () => {
+    const signedOutDoc = new DOMParser().parseFromString(
+      `<html><body><a href="https://accounts.google.com/ServiceLogin">Sign in</a></body></html>`,
+      'text/html'
+    );
+    const readyDoc = buildAuthenticatedGeminiDoc();
+    const ctrl1 = createGeminiContentController(signedOutDoc, 'https://gemini.google.com/app');
+    const ctrl2 = createGeminiContentController(readyDoc, 'https://gemini.google.com/app');
+
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 101, url: 'https://gemini.google.com/app', title: 'Google Gemini', active: true } as chrome.tabs.Tab,
+      { id: 102, url: 'https://gemini.google.com/app', title: 'Google Gemini Ready', active: false } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockImplementation(async (id) => ({
+      id,
+      url: 'https://gemini.google.com/app',
+      title: id === 102 ? 'Google Gemini Ready' : 'Google Gemini',
+    } as chrome.tabs.Tab));
+    vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (tabId, msg) =>
+      tabId === 102 ? ctrl2.handleMessage(msg) : ctrl1.handleMessage(msg)
+    );
+
+    const bridge = new GeminiWebBridge();
+    const status = await bridge.checkStatus();
+    expect(status.tabId).toBe(102);
+    expect(status.authenticated).toBe(true);
+    expect(status.interfaceReady).toBe(true);
   });
 });
