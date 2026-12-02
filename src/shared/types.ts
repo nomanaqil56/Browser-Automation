@@ -302,6 +302,7 @@ export type BrowserActionType =
   | 'navigate'
   | 'click'
   | 'type'
+  | 'press_key'
   | 'scroll'
   | 'select_option'
   | 'read_page'
@@ -312,6 +313,7 @@ export type BrowserActionType =
   | 'read_editor'
   | 'read_output'
   | 'capture_screenshot'
+  | 'replan'
   | 'complete_task'
   | 'ask_user'
   | 'fail_task';
@@ -336,11 +338,21 @@ export interface ProposedAction {
   target?: ElementLocator;
   url?: string;
   text?: string;
+  key?: string;
+  modifiers?: Array<'ctrl' | 'alt' | 'shift' | 'meta'>;
   optionValue?: string;
   scrollDirection?: 'up' | 'down' | 'top' | 'bottom' | 'to_element';
   timeoutMs?: number;
   code?: string;
   language?: SupportedLanguage;
+  replanTasks?: Array<{
+    id?: string;
+    description: string;
+    priority?: TaskPriority;
+    dependencies?: string[];
+    executionMethod?: TaskExecutionMethod;
+    completionCriteria?: string;
+  }>;
   expectedOutcome: string;
   requiresApproval?: boolean;
   riskLevel?: 'low' | 'medium' | 'high';
@@ -436,6 +448,7 @@ export interface AgentInstructions {
     rules: string[];
   };
   warnings: string[];
+  conflicts: string[];
 }
 
 export type TaskPriority = 'high' | 'medium' | 'low';
@@ -552,6 +565,18 @@ export interface ActionHistoryRecord {
   timestamp: number;
 }
 
+export interface ExecutionCheckpoint {
+  checkpointId: string;
+  timestamp: number;
+  taskId: string | null;
+  phase: ActivityPhase;
+  actionType?: BrowserActionType;
+  consequential: boolean;
+  urlBefore: string;
+  domSignatureBefore: string;
+  outcome: 'pending' | 'succeeded' | 'failed';
+}
+
 export interface AutonomousSessionState {
   sessionId: string;
   objective: string;
@@ -567,9 +592,11 @@ export interface AutonomousSessionState {
   pendingContextPreview: PendingContextPreview | null;
   activityLog: ActivityLogEntry[];
   actionHistory: ActionHistoryRecord[];
+  checkpoints: ExecutionCheckpoint[];
   retryCounters: Record<string, number>;
   totalActionsExecuted: number;
   totalGeminiRequests: number;
+  lastSuccessfulResponseAt?: number;
   lastObservation: PageObservation | null;
   lastSuccessfulAction: ActionExecutionResult | null;
   recoveryNotes: string[];

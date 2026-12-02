@@ -1,3 +1,4 @@
+import { redactSensitiveText, sanitizeUntrustedText } from '@/shared/security';
 import type {
   ActionExecutionResult,
   ActionHistoryRecord,
@@ -7,6 +8,10 @@ import type {
   PageObservation,
 } from '@/shared/types';
 
+function cleanUntrusted(raw: string): string {
+  return redactSensitiveText(sanitizeUntrustedText(raw));
+}
+
 function formatCompactObservation(observation: PageObservation | null, maxChars: number): string {
   if (!observation) {
     return '<UNTRUSTED_PAGE_OBSERVATION>\nNo active page observation yet.\n</UNTRUSTED_PAGE_OBSERVATION>';
@@ -15,46 +20,52 @@ function formatCompactObservation(observation: PageObservation | null, maxChars:
   const elements = observation.interactiveElements.slice(0, 35).map((el) => {
     const parts = [
       `[${el.refId}] <${el.tag}>`,
-      el.role ? `role="${el.role}"` : '',
-      el.accessibleName ? `name="${el.accessibleName}"` : '',
-      el.label ? `label="${el.label}"` : '',
-      el.text ? `text="${el.text}"` : '',
-      el.placeholder ? `placeholder="${el.placeholder}"` : '',
+      el.role ? `role="${cleanUntrusted(el.role)}"` : '',
+      el.accessibleName ? `name="${cleanUntrusted(el.accessibleName)}"` : '',
+      el.label ? `label="${cleanUntrusted(el.label)}"` : '',
+      el.text ? `text="${cleanUntrusted(el.text)}"` : '',
+      el.placeholder ? `placeholder="${cleanUntrusted(el.placeholder)}"` : '',
       el.disabled ? 'DISABLED' : '',
       el.readOnly ? 'READONLY' : '',
-      `hint="${el.selectorHint}"`,
+      `hint="${cleanUntrusted(el.selectorHint)}"`,
     ].filter(Boolean);
     return parts.join(' ');
   });
 
   const problemBlock = observation.problem
     ? [
-        `Platform Problem Detected: ${observation.problem.title}`,
+        `Platform Problem Detected: ${cleanUntrusted(observation.problem.title)}`,
         `Language: ${observation.problem.detectedLanguage ?? 'Unknown'}`,
-        `Statement: ${observation.problem.statement.slice(0, 1200)}`,
-        observation.problem.inputFormat ? `Input: ${observation.problem.inputFormat.slice(0, 300)}` : '',
-        observation.problem.outputFormat ? `Output: ${observation.problem.outputFormat.slice(0, 300)}` : '',
+        `Statement: ${cleanUntrusted(observation.problem.statement.slice(0, 1200))}`,
+        observation.problem.inputFormat
+          ? `Input: ${cleanUntrusted(observation.problem.inputFormat.slice(0, 300))}`
+          : '',
+        observation.problem.outputFormat
+          ? `Output: ${cleanUntrusted(observation.problem.outputFormat.slice(0, 300))}`
+          : '',
       ]
         .filter(Boolean)
         .join('\n')
     : '';
 
   const execBlock = observation.executionOutput
-    ? `Execution Output (${observation.executionOutput.status}): ${observation.executionOutput.rawText.slice(0, 500)}`
+    ? `Execution Output (${observation.executionOutput.status}): ${cleanUntrusted(observation.executionOutput.rawText.slice(0, 500))}`
     : '';
 
   const lines = [
-    `URL: ${observation.url}`,
-    `Title: ${observation.title}`,
+    `URL: ${cleanUntrusted(observation.url)}`,
+    `Title: ${cleanUntrusted(observation.title)}`,
     `Platform: ${observation.platform}`,
     `Assessment Restricted: ${observation.isAssessmentRestricted ? 'YES' : 'NO'}`,
-    observation.headings.length > 0 ? `Headings: ${observation.headings.slice(0, 8).join(' | ')}` : '',
+    observation.headings.length > 0
+      ? `Headings: ${observation.headings.slice(0, 8).map(cleanUntrusted).join(' | ')}`
+      : '',
     observation.alertsOrErrors.length > 0
-      ? `Alerts/Errors: ${observation.alertsOrErrors.slice(0, 5).join(' | ')}`
+      ? `Alerts/Errors: ${observation.alertsOrErrors.slice(0, 5).map(cleanUntrusted).join(' | ')}`
       : '',
     problemBlock,
     execBlock,
-    `Visible Summary:\n${observation.visibleTextSummary.slice(0, Math.max(400, Math.floor(maxChars * 0.45)))}`,
+    `Visible Summary:\n${cleanUntrusted(observation.visibleTextSummary.slice(0, Math.max(400, Math.floor(maxChars * 0.45))))}`,
     `Interactive Elements:\n${elements.join('\n') || 'None'}`,
   ].filter(Boolean);
 
@@ -148,8 +159,9 @@ export function buildNextActionPrompt(params: {
     'CURRENT MINIMAL OBSERVATION:',
     formatCompactObservation(params.observation, maxChars),
     '',
-    'Allowed action types: navigate, click, type, scroll, select_option, read_page, inspect_elements, wait_for_element, wait_for_navigation, insert_code, read_editor, read_output, capture_screenshot, complete_task, ask_user, fail_task.',
+    'Allowed action types: navigate, click, type, press_key, scroll, select_option, read_page, inspect_elements, wait_for_element, wait_for_navigation, insert_code, read_editor, read_output, capture_screenshot, replan, complete_task, ask_user, fail_task.',
     'If the current task completionCriteria is ALREADY satisfied in the observed page state, respond with type="complete_task".',
+    'If the environment changed significantly and remaining tasks need restructuring, respond with type="replan" and provide "replanTasks".',
     'Return ONLY valid JSON matching this schema:',
     '{',
     '  "taskId": "' + params.currentTask.id + '",',

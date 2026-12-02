@@ -151,6 +151,15 @@ export function AgentMdPage({
           <span>No credential extraction · No anti-cheat bypass · No assessment auto-submit</span>
         </div>
 
+        {parsed.conflicts.length > 0 && (
+          <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300 space-y-0.5">
+            <div className="font-semibold">Policy Conflicts Detected:</div>
+            {parsed.conflicts.map((c, i) => (
+              <p key={i}>• {c}</p>
+            ))}
+          </div>
+        )}
+
         {parsed.warnings.length > 0 && (
           <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-amber-300">
             {parsed.warnings.map((w, i) => (

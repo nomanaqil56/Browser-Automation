@@ -63,6 +63,7 @@ export const VALID_BROWSER_ACTION_TYPES: ReadonlySet<BrowserActionType> = new Se
   'navigate',
   'click',
   'type',
+  'press_key',
   'scroll',
   'select_option',
   'read_page',
@@ -73,6 +74,7 @@ export const VALID_BROWSER_ACTION_TYPES: ReadonlySet<BrowserActionType> = new Se
   'read_editor',
   'read_output',
   'capture_screenshot',
+  'replan',
   'complete_task',
   'ask_user',
   'fail_task',
@@ -405,6 +407,17 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
   const target = validateElementLocator(obj.target);
   const url = typeof obj.url === 'string' && obj.url.trim() ? obj.url.trim() : undefined;
   const text = typeof obj.text === 'string' ? obj.text : undefined;
+  const key = typeof obj.key === 'string' && obj.key.trim() ? obj.key.trim() : undefined;
+  const modifiers = Array.isArray(obj.modifiers)
+    ? obj.modifiers.filter((m): m is 'ctrl' | 'alt' | 'shift' | 'meta' =>
+        typeof m === 'string' && ['ctrl', 'alt', 'shift', 'meta'].includes(m)
+      )
+    : undefined;
+  const replanTasks = Array.isArray(obj.replanTasks)
+    ? (obj.replanTasks as ProposedAction['replanTasks'])
+    : Array.isArray(obj.tasks)
+      ? (obj.tasks as ProposedAction['replanTasks'])
+      : undefined;
   const optionValue = typeof obj.optionValue === 'string' ? obj.optionValue : undefined;
   const code = typeof obj.code === 'string' ? obj.code : undefined;
   const language = typeof obj.language === 'string' ? normalizeLanguage(obj.language) ?? undefined : undefined;
@@ -434,6 +447,10 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
     throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Type action requires both a target locator and text.');
   }
 
+  if (type === 'press_key' && !key) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'press_key action requires a key name.');
+  }
+
   if (type === 'select_option' && (!target || (!optionValue && !text))) {
     throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Select option action requires target and optionValue.');
   }
@@ -450,6 +467,9 @@ export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'
     target,
     url,
     text,
+    key,
+    modifiers,
+    replanTasks,
     optionValue: optionValue ?? text,
     scrollDirection,
     timeoutMs,

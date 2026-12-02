@@ -712,9 +712,19 @@ export function DashboardPage({
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold">Agent Activity</span>
             <span className="text-[10px] text-slate-400">
-              Actions: {agentState.totalActionsExecuted} · AI calls: {agentState.totalGeminiRequests}
+              Actions: {agentState.totalActionsExecuted} · AI calls: {agentState.totalGeminiRequests} · Checkpoints: {(agentState.checkpoints ?? []).length}
             </span>
           </div>
+          {agentState.lastSuccessfulResponseAt && (
+            <div className="text-[10px] text-slate-400">
+              Last AI response:{' '}
+              {new Date(agentState.lastSuccessfulResponseAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })}
+            </div>
+          )}
           <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
             {[...agentState.activityLog].reverse().map((entry) => (
               <div

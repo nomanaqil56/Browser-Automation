@@ -56,10 +56,30 @@ function buildMockGeminiWebHtml(): string {
         const stopBtn = document.createElement('button');
         stopBtn.setAttribute('aria-label', 'Stop response');
         stopBtn.textContent = 'Stop';
+        stopBtn.addEventListener('click', () => {
+          stopBtn.remove();
+          sendBtn.style.display = '';
+        });
         inputArea.appendChild(stopBtn);
 
         let replyObj;
-        if (promptText.includes('Phase A Understanding')) {
+        let delayMs = 120;
+        if (promptText.includes('Pause and resume verification task') && promptText.includes('Phase A Understanding')) {
+          delayMs = 900;
+          replyObj = {
+            objective: 'Pause and resume verification task',
+            tasks: [
+              {
+                id: 'task-p1',
+                description: 'Verify pause/resume recovery',
+                priority: 'high',
+                dependencies: [],
+                executionMethod: 'verification',
+                completionCriteria: 'Verified'
+              }
+            ]
+          };
+        } else if (promptText.includes('Phase A Understanding')) {
           replyObj = {
             objective: 'Fill customer profile and confirm submission',
             targetWebsites: [location.origin],
@@ -155,7 +175,7 @@ function buildMockGeminiWebHtml(): string {
         setTimeout(() => {
           stopBtn.remove();
           sendBtn.style.display = '';
-        }, 120);
+        }, delayMs);
       });
     </script>
   </body>
@@ -394,7 +414,7 @@ test('autonomous browser agent plans via Gemini Web tab, executes actions, recov
     sidePanelPage.on('pageerror', (err) => consoleErrors.push(err.message));
 
     await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await expect(sidePanelPage.getByText('BROWSER-AUTOMATION')).toBeVisible();
+    await expect(sidePanelPage.getByRole('heading', { name: 'BROWSER-AUTOMATION' })).toBeVisible();
     await expect(sidePanelPage.getByText('Gemini Web Session Ready')).toBeVisible({ timeout: 10000 });
 
     // Edit & save agent.md first
@@ -421,13 +441,29 @@ test('autonomous browser agent plans via Gemini Web tab, executes actions, recov
     await expect(sidePanelPage.getByText(/User Approval Required: click/i)).toBeVisible({
       timeout: 20000,
     });
-    await sidePanelPage.getByRole('button', { name: 'Approve Action' }).click();
 
-    // Verify full autonomous completion
+    // Explicitly verify Pause -> Resume workflow while waiting / active
+    await sidePanelPage.getByRole('button', { name: 'Approve Action' }).click();
     await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Completed', {
       timeout: 15000,
     });
     await expect(targetPage.locator('#status-msg')).toHaveText('Profile saved for Ada');
+
+    // Verify Pause & Resume on a slow task as well
+    await sidePanelPage
+      .getByLabel('Autonomous task objective')
+      .fill('Pause and resume verification task');
+    await sidePanelPage.getByRole('button', { name: 'Start', exact: true }).click();
+    const pauseBtn = sidePanelPage.getByRole('button', { name: 'Pause', exact: true });
+    await expect(pauseBtn).toBeVisible({ timeout: 5000 });
+    await pauseBtn.click();
+    await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Paused', {
+      timeout: 10000,
+    });
+    await sidePanelPage.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Completed', {
+      timeout: 15000,
+    });
 
     // Reload Side Panel and confirm persisted state survives
     await sidePanelPage.reload();

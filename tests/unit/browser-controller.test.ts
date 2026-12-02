@@ -71,6 +71,30 @@ describe('Browser Controller & GUVI Workflow Safety', () => {
     expect(typeRes.ok).toBe(true);
     expect((doc.querySelector('#username-input') as HTMLInputElement).value).toBe('Ada Lovelace');
 
+    // Keyboard interaction (press_key)
+    let enterPressed = false;
+    doc.querySelector('#username-input')!.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') enterPressed = true;
+    });
+    const keyRes = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1:4000/profile',
+      tabId: 12,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-key',
+        taskId: 't1',
+        type: 'press_key',
+        target: { label: 'Full Name' },
+        key: 'Enter',
+        rationale: 'Press Enter on input',
+        expectedOutcome: 'Key event dispatched',
+      },
+    });
+    expect(keyRes.ok).toBe(true);
+    expect(enterPressed).toBe(true);
+
     // Select option using accessibleName / label
     const selectRes = await executeDomAction({
       doc,

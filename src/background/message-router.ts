@@ -19,6 +19,7 @@ import { generateSolution } from '@/coding/solution-generator';
 import { GeminiWebBridge } from '@/gemini/gemini-bridge';
 import { GEMINI_APP_URL, STORAGE_KEYS } from '@/shared/constants';
 import { CodePilotError, serializeError } from '@/shared/errors';
+import { validateMessageSender } from '@/shared/security';
 import type {
   AIRequestPayload,
   AutonomousSessionState,
@@ -466,6 +467,7 @@ export class BackgroundMessageRouter {
 
     try {
       const msg = message as ExtensionMessage;
+      validateMessageSender(msg.type, sender);
 
       switch (msg.type) {
         case 'PING':

@@ -178,6 +178,9 @@ describe('AutonomousExecutionEngine Integration', () => {
     const finalState = engine.getState()!;
     expect(finalState.plan?.tasks.every((t) => t.status === 'completed')).toBe(true);
     expect(finalState.totalActionsExecuted).toBe(2);
+    expect(finalState.checkpoints).toHaveLength(2);
+    expect(finalState.checkpoints.every((cp) => cp.outcome === 'succeeded')).toBe(true);
+    expect(finalState.lastSuccessfulResponseAt).toBeGreaterThan(0);
     expect((doc.querySelector('#result') as HTMLElement).textContent).toBe(
       'Saved invoice for Acme Corp'
     );

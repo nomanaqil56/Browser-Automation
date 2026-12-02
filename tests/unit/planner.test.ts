@@ -4,6 +4,7 @@ import {
   getNextRunnableTask,
   getRunnableTasks,
   isPlanComplete,
+  replaceRemainingTasks,
   updateTaskInPlan,
   validatePlanDependencies,
 } from '@/agent/planner';
@@ -77,5 +78,30 @@ describe('Autonomous Task Planner & Plan Parser', () => {
     });
     const plan = parsePlanFromGeminiResponse(cyclicRaw, 'Cyclic test');
     expect(() => validatePlanDependencies(plan)).toThrow(/circular/i);
+  });
+
+  it('replaces remaining tasks during dynamic replanning while preserving completed tasks', () => {
+    const initial = parsePlanFromGeminiResponse(
+      JSON.stringify({
+        objective: 'Multi step goal',
+        tasks: [
+          { id: 'task-001', description: 'Done step', dependencies: [] },
+          { id: 'task-002', description: 'Old pending step', dependencies: ['task-001'] },
+        ],
+      }),
+      'Multi step goal'
+    );
+    const withDone = updateTaskInPlan(initial, 'task-001', { status: 'completed' });
+    const replanned = replaceRemainingTasks(withDone, [
+      {
+        id: 'task-002',
+        description: 'New adaptive step',
+        dependencies: ['task-001'],
+        completionCriteria: 'Verified',
+      },
+    ]);
+    expect(replanned.tasks[0]?.status).toBe('completed');
+    expect(replanned.tasks[1]?.description).toBe('New adaptive step');
+    expect(replanned.tasks[1]?.status).toBe('pending');
   });
 });

@@ -217,6 +217,32 @@ export function parseAgentMarkdown(markdown: string): AgentInstructions {
   ];
   const mergedBlocked = [...new Set([...defaultBlocked, ...blockedOrigins])];
 
+  const allowNavigation = parseBool(permSec?.kv.allow_navigation, true);
+  const allowCodeInsertion = parseBool(permSec?.kv.allow_code_insertion, true);
+  const allowFormSubmission = parseBool(permSec?.kv.allow_form_submission, false);
+  const effectiveAllowed =
+    allowedOrigins.length > 0
+      ? allowedOrigins
+      : ['https://www.guvi.in/*', 'https://guvi.in/*', 'http://127.0.0.1/*', 'http://localhost/*'];
+  const effectiveApprovalActions: BrowserActionType[] =
+    validApprovalActions.length > 0 ? validApprovalActions : ['navigate', 'insert_code'];
+
+  const conflicts: string[] = [];
+  for (const allowed of effectiveAllowed) {
+    if (mergedBlocked.some((blocked) => blocked.toLowerCase() === allowed.toLowerCase())) {
+      conflicts.push(`Origin "${allowed}" appears in both allowed_origins and blocked_origins (blocked wins).`);
+    }
+  }
+  if (!allowNavigation && effectiveApprovalActions.includes('navigate')) {
+    conflicts.push('allow_navigation is false while require_approval_actions includes "navigate".');
+  }
+  if (!allowCodeInsertion && effectiveApprovalActions.includes('insert_code')) {
+    conflicts.push('allow_code_insertion is false while require_approval_actions includes "insert_code".');
+  }
+  if (allowFormSubmission && safetySec?.lines.some((l) => /never\s+submit/i.test(l))) {
+    conflicts.push('allow_form_submission is true, conflicting with Safety Boundaries form-submission restrictions.');
+  }
+
   return {
     rawMarkdown: source,
     identity: {
@@ -237,16 +263,12 @@ export function parseAgentMarkdown(markdown: string): AgentInstructions {
       'Break objectives into atomic, dependency-ordered tasks with completion criteria.',
     ]),
     browserPermissions: {
-      allowedOrigins:
-        allowedOrigins.length > 0
-          ? allowedOrigins
-          : ['https://www.guvi.in/*', 'https://guvi.in/*', 'http://127.0.0.1/*', 'http://localhost/*'],
+      allowedOrigins: effectiveAllowed,
       blockedOrigins: mergedBlocked,
-      requireApprovalActions:
-        validApprovalActions.length > 0 ? validApprovalActions : ['navigate', 'insert_code'],
-      allowNavigation: parseBool(permSec?.kv.allow_navigation, true),
-      allowCodeInsertion: parseBool(permSec?.kv.allow_code_insertion, true),
-      allowFormSubmission: parseBool(permSec?.kv.allow_form_submission, false),
+      requireApprovalActions: effectiveApprovalActions,
+      allowNavigation,
+      allowCodeInsertion,
+      allowFormSubmission,
     },
     aiCommunicationRules: {
       minimumContextOnly: parseBool(aiSec?.kv.minimum_context_only, true),
@@ -281,5 +303,6 @@ export function parseAgentMarkdown(markdown: string): AgentInstructions {
       ]),
     },
     warnings,
+    conflicts,
   };
 }

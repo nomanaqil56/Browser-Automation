@@ -5,6 +5,7 @@ import {
   STORAGE_KEYS,
 } from '@/shared/constants';
 import { CodePilotError } from '@/shared/errors';
+import { redactSensitiveText } from '@/shared/security';
 import type { ActivityLogEntry, AutonomousSessionState } from '@/shared/types';
 
 export async function loadAgentMarkdown(): Promise<string> {
@@ -108,11 +109,16 @@ export async function archiveAutonomousSession(state: AutonomousSessionState): P
 
 export async function appendLocalAgentLog(entry: ActivityLogEntry): Promise<void> {
   try {
+    const safeEntry: ActivityLogEntry = {
+      ...entry,
+      title: redactSensitiveText(entry.title),
+      detail: entry.detail ? redactSensitiveText(entry.detail) : undefined,
+    };
     const result = await chrome.storage.local.get(STORAGE_KEYS.AGENT_LOGS);
     const existing = Array.isArray(result[STORAGE_KEYS.AGENT_LOGS])
       ? (result[STORAGE_KEYS.AGENT_LOGS] as ActivityLogEntry[])
       : [];
-    const next = [...existing, entry].slice(-MAX_AGENT_ACTIVITY_LOGS);
+    const next = [...existing, safeEntry].slice(-MAX_AGENT_ACTIVITY_LOGS);
     await chrome.storage.local.set({ [STORAGE_KEYS.AGENT_LOGS]: next });
   } catch {
     // Best-effort logging

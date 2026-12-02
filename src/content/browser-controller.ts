@@ -746,6 +746,59 @@ export async function executeDomAction(params: {
       };
     }
 
+    case 'press_key': {
+      if (!action.key) {
+        throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'press_key action requires a key name.');
+      }
+      const targetEl = action.target
+        ? findElementByLocator(doc, action.target)
+        : (doc.activeElement instanceof HTMLElement ? doc.activeElement : doc.body);
+
+      if (!targetEl) {
+        throw new CodePilotError('BROWSER', 'ELEMENT_NOT_FOUND', 'No target element available for keyboard event.');
+      }
+
+      const safety = detectGuviWorkflowSafety(doc, url);
+      if (action.key.toLowerCase() === 'enter' && safety.isRestricted) {
+        throw new CodePilotError(
+          'AGENT',
+          'ASSESSMENT_RESTRICTED',
+          'Pressing Enter inside a restricted assessment form is blocked.'
+        );
+      }
+
+      const mods = new Set(action.modifiers ?? []);
+      const eventInit: KeyboardEventInit = {
+        key: action.key,
+        code: action.key.length === 1 ? `Key${action.key.toUpperCase()}` : action.key,
+        ctrlKey: mods.has('ctrl'),
+        altKey: mods.has('alt'),
+        shiftKey: mods.has('shift'),
+        metaKey: mods.has('meta'),
+        bubbles: true,
+        cancelable: true,
+      };
+
+      targetEl.focus?.();
+      targetEl.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+      targetEl.dispatchEvent(new KeyboardEvent('keypress', eventInit));
+      targetEl.dispatchEvent(new KeyboardEvent('keyup', eventInit));
+
+      const domMutated = await waitForShortDomReaction(doc, 400);
+      const afterObs = buildPageObservation({ doc, url: doc.location?.href ?? url, tabId, adapter, editorDetector });
+      return {
+        ok: true,
+        actionType: 'press_key',
+        summary: `Dispatched key "${action.key}" on ${targetEl.tagName.toLowerCase()}.`,
+        verifiedOutcome: true,
+        stateChanged: domMutated || afterObs.url !== beforeUrl || afterObs.domSignature !== beforeObs.domSignature,
+        data: afterObs,
+        beforeUrl,
+        afterUrl: afterObs.url,
+        timestamp: Date.now(),
+      };
+    }
+
     case 'select_option': {
       if (!action.target || !action.optionValue) {
         throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'select_option requires target and optionValue.');

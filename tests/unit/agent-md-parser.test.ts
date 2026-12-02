@@ -61,4 +61,21 @@ describe('agent.md Parser', () => {
     expect(partial.userObjective).toContain('Collect title from page');
     expect(partial.warnings.some((w) => w.includes('Agent Identity'))).toBe(true);
   });
+
+  it('detects conflicting rules inside agent.md', () => {
+    const conflicting = `
+# Agent Identity
+- name: Conflict Test
+
+# Browser Permissions
+- allowed_origins: https://accounts.google.com/*
+- allow_navigation: false
+- require_approval_actions: navigate, insert_code
+- allow_code_insertion: false
+`;
+    const parsed = parseAgentMarkdown(conflicting);
+    expect(parsed.conflicts.length).toBeGreaterThanOrEqual(3);
+    expect(parsed.conflicts.some((c) => c.includes('allowed_origins'))).toBe(true);
+    expect(parsed.conflicts.some((c) => c.includes('allow_navigation'))).toBe(true);
+  });
 });

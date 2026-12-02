@@ -3,6 +3,7 @@ import { validateActionPolicy } from '@/agent/action-validator';
 import {
   getNextRunnableTask,
   isPlanComplete,
+  replaceRemainingTasks,
   updateTaskInPlan,
   validatePlanDependencies,
 } from '@/agent/planner';
@@ -29,6 +30,7 @@ import type {
   ActivityPhase,
   AgentInstructions,
   AutonomousSessionState,
+  ExecutionCheckpoint,
   ExecutionPlan,
   ExtensionSettings,
   InsertCodeResult,
@@ -104,19 +106,37 @@ export class AutonomousExecutionEngine {
         // Non-fatal during startup reconciliation
       }
 
+      let reconciliationNote = '';
+      if (typeof saved.targetTabId === 'number' && Array.isArray(saved.checkpoints) && saved.checkpoints.length > 0) {
+        const lastCp = saved.checkpoints[saved.checkpoints.length - 1]!;
+        try {
+          const currentObs = await this.deps.tabController.observePage(
+            saved.targetTabId,
+            saved.parsedInstructions.aiCommunicationRules.maxContextChars
+          );
+          if (lastCp.outcome === 'pending' && (currentObs.url !== lastCp.urlBefore || currentObs.domSignature !== lastCp.domSignatureBefore)) {
+            reconciliationNote = `Observed page change since checkpoint (${lastCp.actionType ?? 'step'} may have already taken effect).`;
+          }
+        } catch {
+          // Target tab unavailable during startup
+        }
+      }
+
       const log: ActivityLogEntry = {
         id: makeId('actlog'),
         timestamp: Date.now(),
         phase: 'recovering',
         level: 'warn',
         title: 'Session restored after extension restart',
-        detail: `Paused to verify page state before repeating potentially consequential steps. ${geminiMessage}`.trim(),
+        detail: `Paused to verify page state before repeating potentially consequential steps. ${reconciliationNote} ${geminiMessage}`.trim(),
       };
 
       this.state = {
         ...saved,
+        checkpoints: saved.checkpoints ?? [],
         status: 'paused_ambiguous',
         blockerReason:
+          reconciliationNote ||
           'Extension restarted while a task was active. Inspect browser state and click Resume to continue safely.',
         activityLog: [...saved.activityLog, log].slice(-MAX_AGENT_ACTIVITY_LOGS),
         updatedAt: Date.now(),
@@ -248,7 +268,11 @@ export class AutonomousExecutionEngine {
         timeoutMs: params.settings.ai.geminiWeb.responseTimeoutMs,
       });
       if (this.state) {
-        this.state = { ...this.state, geminiTabId: result.tabId };
+        this.state = {
+          ...this.state,
+          geminiTabId: result.tabId,
+          lastSuccessfulResponseAt: Date.now(),
+        };
       }
       return result.text;
     }
@@ -268,6 +292,9 @@ export class AutonomousExecutionEngine {
       stream: false,
       signal: this.runAbortController?.signal,
     });
+    if (this.state) {
+      this.state = { ...this.state, lastSuccessfulResponseAt: Date.now() };
+    }
     return aiRes.content;
   }
 
@@ -430,6 +457,7 @@ export class AutonomousExecutionEngine {
       pendingContextPreview: null,
       activityLog: [],
       actionHistory: [],
+      checkpoints: [],
       retryCounters: {},
       totalActionsExecuted: 0,
       totalGeminiRequests: 0,
@@ -740,6 +768,26 @@ export class AutonomousExecutionEngine {
         break;
       }
 
+      if (action.type === 'replan') {
+        const nextTasks = action.replanTasks ?? [];
+        const updatedPlan = replaceRemainingTasks(currentPlan, nextTasks);
+        this.state = {
+          ...this.state,
+          plan: updatedPlan,
+          currentAction: null,
+        };
+        await this.logActivity({
+          phase: 'planning',
+          level: 'info',
+          title: 'Replanned remaining workflow tasks',
+          detail: action.rationale,
+          taskId: nextTask.id,
+          actionType: 'replan',
+          settings,
+        });
+        continue;
+      }
+
       if (action.type === 'fail_task') {
         this.state = {
           ...this.state,
@@ -857,7 +905,26 @@ export class AutonomousExecutionEngine {
 
       if (this.state.status !== 'running' || this.runAbortController?.signal.aborted) break;
 
-      // 4. ACT
+      // 4. ACT (persist durable pre-action checkpoint first to avoid duplicate consequential retries)
+      const checkpoint: ExecutionCheckpoint = {
+        checkpointId: makeId('cp'),
+        timestamp: Date.now(),
+        taskId: nextTask.id,
+        phase: 'executing_action',
+        actionType: action.type,
+        consequential: ['click', 'type', 'press_key', 'navigate', 'insert_code', 'select_option'].includes(
+          action.type
+        ),
+        urlBefore: observation.url,
+        domSignatureBefore: observation.domSignature,
+        outcome: 'pending',
+      };
+      this.state = {
+        ...this.state,
+        checkpoints: [...(this.state.checkpoints ?? []), checkpoint].slice(-50),
+      };
+      await this.persistState();
+
       await this.logActivity({
         phase: 'executing_action',
         level: 'info',
@@ -876,14 +943,15 @@ export class AutonomousExecutionEngine {
       });
 
       // 5. VERIFY & RECORD
-      await this.recordActionOutcome(action, execResult, settings);
+      await this.recordActionOutcome(action, execResult, settings, checkpoint.checkpointId);
     }
   }
 
   private async recordActionOutcome(
     action: ProposedAction,
     result: ActionExecutionResult,
-    settings: ExtensionSettings
+    settings: ExtensionSettings,
+    checkpointId?: string
   ): Promise<void> {
     if (!this.state) return;
 
@@ -902,9 +970,16 @@ export class AutonomousExecutionEngine {
       delete nextRetries[action.taskId];
     }
 
+    const updatedCheckpoints = (this.state.checkpoints ?? []).map((cp) =>
+      checkpointId && cp.checkpointId === checkpointId
+        ? { ...cp, outcome: (result.ok ? 'succeeded' : 'failed') as 'succeeded' | 'failed' }
+        : cp
+    );
+
     this.state = {
       ...this.state,
       actionHistory: [...this.state.actionHistory, historyEntry].slice(-100),
+      checkpoints: updatedCheckpoints,
       totalActionsExecuted: this.state.totalActionsExecuted + 1,
       retryCounters: nextRetries,
       lastSuccessfulAction: result.ok ? result : this.state.lastSuccessfulAction,
@@ -1106,6 +1181,7 @@ export class AutonomousExecutionEngine {
   public async pause(): Promise<AutonomousSessionState | null> {
     if (!this.state) return null;
     this.runAbortController?.abort(new DOMException('Paused by user', 'AbortError'));
+    void this.deps.geminiBridge.cancelPrompt(this.state.geminiTabId).catch(() => undefined);
     this.scheduleKeepalive(false);
     this.state = {
       ...this.state,

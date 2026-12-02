@@ -100,3 +100,52 @@ export function updateTaskInPlan(
     updatedAt: now,
   };
 }
+
+export function replaceRemainingTasks(
+  plan: ExecutionPlan,
+  newTasksRaw: Array<{
+    id?: string;
+    description: string;
+    priority?: TaskPriority;
+    dependencies?: string[];
+    executionMethod?: AgentTask['executionMethod'];
+    completionCriteria?: string;
+  }>
+): ExecutionPlan {
+  const preserved = plan.tasks.filter(
+    (t) => t.status === 'completed' || t.status === 'skipped'
+  );
+  const usedIds = new Set(preserved.map((t) => t.id));
+  const replacements: AgentTask[] = newTasksRaw.map((item, idx) => {
+    let candidateId = item.id?.trim() || `task-r${String(idx + 1).padStart(3, '0')}`;
+    while (usedIds.has(candidateId)) {
+      candidateId = `${candidateId}-${idx + 1}`;
+    }
+    usedIds.add(candidateId);
+    return {
+      id: candidateId,
+      description: item.description.trim() || `Replanned task ${idx + 1}`,
+      priority: item.priority ?? 'medium',
+      dependencies: Array.isArray(item.dependencies) ? item.dependencies : [],
+      status: 'pending',
+      executionMethod: item.executionMethod ?? 'browser_action',
+      completionCriteria:
+        item.completionCriteria?.trim() || `Task "${item.description.trim()}" verified complete`,
+      retryPolicy: {
+        maxRetries: 3,
+        backoffMs: 1000,
+        attempts: 0,
+      },
+    };
+  });
+
+  if (replacements.length === 0) {
+    return plan;
+  }
+
+  return validatePlanDependencies({
+    ...plan,
+    tasks: [...preserved, ...replacements],
+    updatedAt: Date.now(),
+  });
+}
