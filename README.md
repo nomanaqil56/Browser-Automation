@@ -119,4 +119,8 @@ npm run test:e2e
 - [GUVI Integration](docs/GUVI_INTEGRATION.md)
 - [Development Guide](docs/DEVELOPMENT.md)
 - [Testing Guide](docs/TESTING.md)
+- [Security Model](docs/SECURITY.md)
+- [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+- [Project Progress](docs/PROJECT_PROGRESS.md)
+- [Changelog](docs/CHANGELOG.md)
 - [Development Report](docs/DEVELOPMENT_REPORT.md)
