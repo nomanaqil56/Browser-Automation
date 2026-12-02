@@ -1,0 +1,64 @@
+name: CI Verification Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Unit & Integration Tests (Vitest)
+        run: npm run test
+
+      - name: Security & Guardrail Tests
+        run: npm run verify:security
+
+      - name: Static security hygiene scan
+        run: |
+          if grep -rnE "eval\(|new Function" src/; then
+            echo "Disallowed dynamic script execution primitive found in src/"
+            exit 1
+          fi
+
+      - name: Production MV3 Build
+        run: npm run build
+
+      - name: Verify Distribution Package
+        run: npm run verify:dist
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium --with-deps
+
+      - name: Run Playwright Extension E2E Suite
+        run: xvfb-run --auto-servernum npm run test:e2e
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 7

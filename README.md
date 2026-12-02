@@ -115,12 +115,15 @@ npm run test:e2e
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Supported Features](docs/SUPPORTED_FEATURES.md)
 - [AI Configuration](docs/AI_CONFIGURATION.md)
 - [GUVI Integration](docs/GUVI_INTEGRATION.md)
 - [Development Guide](docs/DEVELOPMENT.md)
 - [Testing Guide](docs/TESTING.md)
 - [Security Model](docs/SECURITY.md)
+- [Privacy Policy](docs/PRIVACY_POLICY.md)
 - [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+- [Release & CWS Guide](docs/RELEASE.md)
 - [Project Progress](docs/PROJECT_PROGRESS.md)
 - [Changelog](docs/CHANGELOG.md)
 - [Development Report](docs/DEVELOPMENT_REPORT.md)

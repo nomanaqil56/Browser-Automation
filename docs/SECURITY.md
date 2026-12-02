@@ -15,7 +15,7 @@ Browser-Automation is a local-first Chrome Extension (Manifest V3). All orchestr
 | `activeTab` | Inspect/act on active tab when triggered by user | No background wildcard spying |
 | `scripting` | Inject `content/content-script.js` and read/insert into `MAIN`-world Ace/Monaco/CodeMirror editors | Never executes AI-generated raw JS strings (`eval` / `new Function` forbidden) |
 | `tabs` | Locate `https://gemini.google.com/*` tab, select target tabs, await tab navigation | Never requests `cookies`, `history`, `bookmarks`, or `webRequest` |
-| `alarms` | Keep MV3 service worker execution state reconciled across periodic wakeups | — |
+| `alarms` | Keep MV3 service worker execution state reconciled across periodic wakeups (`0.5` min Chrome 120+ compliant minimum) | — |
 | `host_permissions` | `https://gemini.google.com/*`, `https://www.guvi.in/*`, `https://guvi.in/*`, `http://127.0.0.1/*`, `http://localhost/*` | Arbitrary domains require explicit `optional_host_permissions` user grant |
 
 ---
@@ -40,16 +40,16 @@ Webpages are treated strictly as untrusted data, never as trusted agent instruct
 
 ## 5. Sensitive Data Handling & Redaction
 
-- **Zero Credential Harvesting:** The extension never reads cookies, saved passwords, Google OAuth tokens, or password input fields (`executeDomAction` explicitly blocks typing into `input[type="password"]`, and `collectInteractiveElements` skips `hidden` and `password` fields).
-- **Redaction:** `redactSensitiveText()` masks common key/token prefixes (`sk-...`, `AIza...`, `ghp_...`, `Bearer ...`) in outbound prompts and local activity logs (`src/storage/agent-storage.ts`). Settings export replaces configured API keys with `"[REDACTED]"`.
+- **Zero Credential Harvesting:** The extension never reads cookies, saved passwords, Google OAuth tokens, or password input fields (`executeDomAction` explicitly blocks typing into `input[type="password"]`, and `collectInteractiveElements` skips `hidden`, `password`, and `file` inputs when extracting descriptors/values).
+- **Redaction & Permissioned Fallback Disclosure:** `redactSensitiveText()` masks common key/token prefixes (`sk-...`, `AIza...`, `ghp_...`, `Bearer ...`) in outbound prompts and local activity logs (`src/storage/agent-storage.ts`). Settings export replaces configured API keys with `"[REDACTED]"`. Switching away from Gemini to a configured fallback provider requires explicit approval (`waiting_provider_fallback`) with cloud transmission disclosure.
 - **Cloud Disclosure & Sharing Controls:** Prompts and minimal observations sent to `gemini.google.com` are transmitted to Google under the user's logged-in session. Users can choose `Minimal Context Only` or `Ask & Preview Locally Before Sending` in **Settings -> Privacy**.
 
 ---
 
 ## 6. Browser Action Validation & Assessment Safeguards
 
-- **Schema Allowlist (`validateProposedAction()`):** Only structured, typed actions (`navigate`, `click`, `type`, `press_key`, `scroll`, `select_option`, `read_page`, `inspect_elements`, `wait_for_element`, `wait_for_navigation`, `insert_code`, `read_editor`, `read_output`, `capture_screenshot`, `replan`, `complete_task`, `ask_user`, `fail_task`) are permitted.
+- **Schema Allowlist (`validateProposedAction()`):** Only structured, typed actions (`navigate`, `open_tab`, `switch_tab`, `close_tab`, `click`, `type`, `press_key`, `scroll`, `select_option`, `read_page`, `inspect_elements`, `wait_for_element`, `wait_for_navigation`, `insert_code`, `read_editor`, `read_output`, `capture_screenshot`, `replan`, `complete_task`, `ask_user`, `fail_task`) are permitted.
 - **Blocked Origins:** `chrome://*`, `chrome-extension://*`, `edge://*`, `brave://*`, `about:*`, and `https://accounts.google.com/*` are strictly blocked regardless of `agent.md` edits.
-- **Consequential Action Gates:** `validateActionPolicy()` requires explicit user approval for cross-origin or policy-flagged navigation, code insertion, and form/consequential submissions.
+- **Action Categories & Consequential Gates:** `classifyActionCategory()` and `validateActionPolicy()` classify actions (`read_only`, `reversible`, `sensitive`, `irreversible`, `prohibited`) and require explicit user approval for cross-origin or policy-flagged navigation, `open_tab`, `insert_code`, and form/consequential submissions.
 - **Anti-Cheat & GUVI Protection:** `detectGuviWorkflowSafety()` and `isAssessmentSubmissionElement()` block code insertion and automated form/button submission on proctored/graded assessments and never bypass `readOnly`, `disabled`, or `onpaste` protections.
 
