@@ -63,19 +63,22 @@ export function ProblemCard({ problem, onSaveProblem, theme }: ProblemCardProps)
   if (!problem && !editing) {
     return (
       <div
-        className={`rounded-lg border p-3 ${
-          isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-slate-50'
+        className={`rounded-lg border p-2.5 ${
+          isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-zinc-200 bg-zinc-50'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-slate-400">
-            No problem extracted yet. Click <strong className="text-slate-200">Read Problem</strong> on a
-            supported page or enter details manually.
+          <p className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>
+            No coding problem extracted on this tab.
           </p>
           <button
             type="button"
             onClick={openEditor}
-            className="shrink-0 rounded-md border border-slate-700 px-2 py-1 text-[11px] font-medium text-sky-400 hover:bg-slate-800"
+            className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium ${
+              isDark
+                ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                : 'border-zinc-300 text-zinc-800 hover:bg-zinc-200'
+            }`}
           >
             Enter Manually
           </button>
@@ -87,29 +90,35 @@ export function ProblemCard({ problem, onSaveProblem, theme }: ProblemCardProps)
   if (editing) {
     const inputCls = `w-full rounded-md border px-2.5 py-1.5 text-xs outline-none ${
       isDark
-        ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-500'
-        : 'border-slate-300 bg-white text-slate-900 focus:border-sky-500'
+        ? 'border-zinc-700 bg-zinc-950 text-zinc-100 focus:border-zinc-400'
+        : 'border-zinc-300 bg-white text-zinc-900 focus:border-zinc-600'
     }`;
     return (
       <div
         className={`space-y-2.5 rounded-lg border p-3 ${
-          isDark ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+          isDark ? 'border-zinc-700 bg-zinc-900' : 'border-zinc-300 bg-white'
         }`}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold">Edit / Confirm Problem Details</span>
+          <span className="text-xs font-semibold">Edit Problem Details</span>
           <div className="flex gap-1.5">
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-800"
+              className={`rounded px-2 py-1 text-[11px] ${
+                isDark ? 'text-zinc-400 hover:bg-zinc-800' : 'text-zinc-600 hover:bg-zinc-100'
+              }`}
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500"
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium ${
+                isDark
+                  ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+                  : 'bg-zinc-900 text-white hover:bg-zinc-800'
+              }`}
             >
               <Check className="h-3 w-3" />
               Save
@@ -176,7 +185,7 @@ export function ProblemCard({ problem, onSaveProblem, theme }: ProblemCardProps)
   return (
     <div
       className={`rounded-lg border p-3 space-y-2 ${
-        isDark ? 'border-slate-800 bg-slate-900/70' : 'border-slate-200 bg-white'
+        isDark ? 'border-zinc-800 bg-zinc-900/70' : 'border-zinc-200 bg-white'
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -184,18 +193,24 @@ export function ProblemCard({ problem, onSaveProblem, theme }: ProblemCardProps)
           <div className="flex items-center gap-1.5 flex-wrap">
             <h2
               className={`text-xs font-semibold truncate ${
-                isDark ? 'text-slate-100' : 'text-slate-900'
+                isDark ? 'text-zinc-100' : 'text-zinc-900'
               }`}
             >
               {problem!.title}
             </h2>
             {problem!.difficulty && (
-              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+              <span
+                className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                  isDark
+                    ? 'bg-zinc-800 border-zinc-700 text-zinc-200'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-800'
+                }`}
+              >
                 {problem!.difficulty}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-slate-400 truncate">
+          <p className="text-[11px] text-zinc-500 truncate">
             {problem!.platform}
             {problem!.examples.length > 0 ? ` · ${problem!.examples.length} example(s)` : ''}
           </p>

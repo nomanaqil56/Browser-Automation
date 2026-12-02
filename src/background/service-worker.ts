@@ -60,18 +60,37 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     void removePageContext(tabId);
   }
   if (changeInfo.url || changeInfo.status === 'complete') {
+    const url = tab.url ?? '';
+    const isGeminiOrAuth =
+      /^https:\/\/(?:gemini|accounts)\.google\.com/i.test(url);
     void chrome.runtime.sendMessage({
       type: 'PROBLEM_DETECTED',
       tabId,
-      payload: { tabUpdated: true, url: tab.url },
+      payload: { tabUpdated: true, url, isGeminiOrAuth },
     }).catch(() => undefined);
   }
 });
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
-  void chrome.runtime.sendMessage({
-    type: 'PROBLEM_DETECTED',
-    tabId: activeInfo.tabId,
-    payload: { tabActivated: true },
-  }).catch(() => undefined);
+  void chrome.tabs
+    .get(activeInfo.tabId)
+    .then((tab) => {
+      const url = tab?.url ?? '';
+      const isGeminiOrAuth =
+        /^https:\/\/(?:gemini|accounts)\.google\.com/i.test(url);
+      return chrome.runtime.sendMessage({
+        type: 'PROBLEM_DETECTED',
+        tabId: activeInfo.tabId,
+        payload: { tabActivated: true, tabId: activeInfo.tabId, url, isGeminiOrAuth },
+      });
+    })
+    .catch(() =>
+      chrome.runtime
+        .sendMessage({
+          type: 'PROBLEM_DETECTED',
+          tabId: activeInfo.tabId,
+          payload: { tabActivated: true, tabId: activeInfo.tabId },
+        })
+        .catch(() => undefined)
+    );
 });

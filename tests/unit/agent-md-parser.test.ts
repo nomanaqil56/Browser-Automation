@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AGENT_MD, parseAgentMarkdown } from '@/agent/agent-md-parser';
 
 describe('agent.md Parser', () => {
-  it('parses the default agent.md template with all structured sections', () => {
+  it('parses the default general-purpose agent.md template with all structured sections', () => {
     const parsed = parseAgentMarkdown(DEFAULT_AGENT_MD);
 
     expect(parsed.identity.name).toBe('Browser-Automation Agent');
-    expect(parsed.identity.role).toContain('Local Autonomous AI Browser Agent');
+    expect(parsed.identity.role).toContain('General-Purpose Local Autonomous AI Browser Agent');
     expect(parsed.executionRules.length).toBeGreaterThanOrEqual(4);
     expect(parsed.taskDecompositionRequirements.length).toBeGreaterThanOrEqual(3);
-    expect(parsed.browserPermissions.allowedOrigins).toContain('https://www.guvi.in/*');
+    expect(parsed.browserPermissions.allowedOrigins).toEqual(['https://*/*', 'http://*/*']);
+    expect(parsed.browserPermissions.allowedOrigins).not.toContain('https://www.guvi.in/*');
     expect(parsed.browserPermissions.blockedOrigins).toContain('https://accounts.google.com/*');
     expect(parsed.browserPermissions.requireApprovalActions).toEqual(['navigate', 'insert_code']);
     expect(parsed.browserPermissions.allowNavigation).toBe(true);

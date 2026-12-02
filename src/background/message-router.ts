@@ -17,10 +17,11 @@ import { debugCode } from '@/coding/code-debugger';
 import { explainCode } from '@/coding/code-explainer';
 import { generateSolution } from '@/coding/solution-generator';
 import { GeminiWebBridge } from '@/gemini/gemini-bridge';
-import { GEMINI_APP_URL, STORAGE_KEYS } from '@/shared/constants';
+import { DEFAULT_LOCAL_ENDPOINT, GEMINI_APP_URL, STORAGE_KEYS } from '@/shared/constants';
 import { CodePilotError, serializeError } from '@/shared/errors';
 import { validateMessageSender } from '@/shared/security';
 import type {
+  AIModelInfo,
   AIRequestPayload,
   AutonomousSessionState,
   ConnectionStatusInfo,
@@ -31,6 +32,7 @@ import type {
   MessageResponse,
   PageContextSnapshot,
   ProposedAction,
+  ProviderAvailabilityInfo,
 } from '@/shared/types';
 import { isValidExtensionMessage, validateInsertCodePayload } from '@/shared/validators';
 import { loadAgentMarkdown, saveAgentMarkdown } from '@/storage/agent-storage';
@@ -654,6 +656,62 @@ export class BackgroundMessageRouter {
           }
           const models = await this.aiClient.listModels(settings.ai);
           return { ok: true, data: models };
+        }
+
+        case 'AI_DETECT_PROVIDERS': {
+          const settings = await loadSettings();
+          const gStatus = await this.geminiBridge.checkStatus(
+            settings.ai.geminiWeb.preferredTabId
+          );
+          const geminiReady = Boolean(gStatus.authenticated && gStatus.interfaceReady);
+
+          if (settings.ai.mode === 'gemini_web') {
+            await this.persistConnectionStatus(mapGeminiStatusToConnection(gStatus));
+          }
+
+          let localModels: AIModelInfo[] = [];
+          let localReady = false;
+          const localEndpoint = settings.ai.local.endpoint.trim() || DEFAULT_LOCAL_ENDPOINT;
+          try {
+            const timeoutSignal =
+              typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                ? AbortSignal.timeout(1500)
+                : undefined;
+            localModels = await this.aiClient.listModels(
+              {
+                ...settings.ai,
+                mode: 'local',
+                local: { ...settings.ai.local, endpoint: localEndpoint },
+              },
+              timeoutSignal
+            );
+            localReady = localModels.length > 0;
+          } catch {
+            localReady = false;
+            localModels = [];
+          }
+
+          const cloudConfigured = Boolean(
+            settings.ai.cloud.endpoint.trim() &&
+              settings.ai.cloud.model.trim() &&
+              settings.ai.cloud.apiKey.trim()
+          );
+
+          const availability: ProviderAvailabilityInfo = {
+            activeMode: settings.ai.mode,
+            geminiReady,
+            geminiState: gStatus.state,
+            localReady,
+            localEndpoint,
+            localModels,
+            cloudConfigured,
+            recommendedMode: geminiReady
+              ? 'gemini_web'
+              : localReady
+                ? 'local'
+                : settings.ai.mode,
+          };
+          return { ok: true, data: availability };
         }
 
         case 'CONNECTION_STATUS': {

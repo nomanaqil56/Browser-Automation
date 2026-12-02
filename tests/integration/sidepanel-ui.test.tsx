@@ -287,6 +287,7 @@ describe('Side Panel React UI Integration', () => {
         problem={null}
         selectedLanguage="Python"
         workspaceCode=""
+        chatMessages={[]}
         connectionStatus={{
           state: 'connected',
           mode: 'local',
@@ -296,6 +297,7 @@ describe('Side Panel React UI Integration', () => {
           lastCheckedAt: Date.now(),
         }}
         geminiStatus={null}
+        providerAvailability={null}
         browserTabs={[]}
         selectedTargetTabId={50}
         agentState={mockState}
@@ -307,6 +309,10 @@ describe('Side Panel React UI Integration', () => {
         onOpenGeminiTab={vi.fn(async () => undefined)}
         onOpenAgentMd={vi.fn()}
         onStartAgentTask={vi.fn(async () => undefined)}
+        onSendChatMessage={vi.fn(async () => undefined)}
+        onRegenerateChat={vi.fn(async () => undefined)}
+        onStopChatGeneration={vi.fn(async () => undefined)}
+        onOpenCodeInWorkspace={vi.fn()}
         onPauseAgent={vi.fn(async () => undefined)}
         onResumeAgent={vi.fn(async () => undefined)}
         onStopAgent={vi.fn(async () => undefined)}

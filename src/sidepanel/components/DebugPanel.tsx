@@ -38,8 +38,8 @@ export function DebugPanel({
 
   const inputCls = `w-full rounded-md border px-2.5 py-1.5 text-xs font-mono outline-none ${
     isDark
-      ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-500'
-      : 'border-slate-300 bg-white text-slate-900 focus:border-sky-500'
+      ? 'border-zinc-700 bg-zinc-950 text-zinc-100 focus:border-zinc-400'
+      : 'border-zinc-300 bg-white text-zinc-900 focus:border-zinc-600'
   }`;
 
   const handlePull = async () => {
@@ -57,12 +57,12 @@ export function DebugPanel({
   return (
     <div
       className={`rounded-lg border p-3 space-y-2.5 ${
-        isDark ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+        isDark ? 'border-zinc-800 bg-zinc-900' : 'border-zinc-300 bg-white'
       }`}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <Bug className="h-4 w-4 text-amber-400" />
+          <Bug className={`h-4 w-4 ${isDark ? 'text-zinc-200' : 'text-zinc-800'}`} />
           <h3 className="text-xs font-semibold">AI Code Debugger</h3>
         </div>
         <div className="flex items-center gap-1.5">
@@ -71,8 +71,8 @@ export function DebugPanel({
             onClick={() => void handlePull()}
             className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${
               isDark
-                ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
             }`}
           >
             <Download className="h-3 w-3" />
@@ -82,7 +82,7 @@ export function DebugPanel({
             type="button"
             onClick={onClose}
             aria-label="Close debugger"
-            className="rounded p-1 text-slate-400 hover:bg-slate-800"
+            className={`rounded p-1 ${isDark ? 'text-zinc-400 hover:bg-zinc-800' : 'text-zinc-600 hover:bg-zinc-100'}`}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -123,7 +123,7 @@ export function DebugPanel({
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Expected Output</span>
+            <span className="text-[11px] text-zinc-400">Expected Output</span>
             <input
               type="text"
               value={expectedOutput}
@@ -132,7 +132,7 @@ export function DebugPanel({
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Actual Output</span>
+            <span className="text-[11px] text-zinc-400">Actual Output</span>
             <input
               type="text"
               value={actualOutput}
@@ -155,7 +155,11 @@ export function DebugPanel({
             actualOutput,
           })
         }
-        className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+        className={`w-full inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+          isDark
+            ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+            : 'bg-zinc-900 text-white hover:bg-zinc-800'
+        }`}
       >
         <Play className="h-3.5 w-3.5" />
         <span>{isGenerating ? 'Analyzing...' : 'Analyze & Fix Code'}</span>

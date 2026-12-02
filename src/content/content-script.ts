@@ -1,5 +1,6 @@
 import { AdapterRegistry } from '@/adapters/adapter-registry';
 import { detectGuviWorkflowSafety } from '@/adapters/guvi/guvi-workflow';
+import { ViewportActivityIndicator } from '@/content/activity-indicator';
 import { buildPageObservation, executeDomAction } from '@/content/browser-controller';
 import { serializeError } from '@/shared/errors';
 import type {
@@ -7,6 +8,7 @@ import type {
   MessageResponse,
   PageContextSnapshot,
   ProposedAction,
+  ViewportActivityIndicatorPayload,
 } from '@/shared/types';
 import { isValidExtensionMessage, validateInsertCodePayload } from '@/shared/validators';
 import { loadSettings } from '@/storage/settings';
@@ -26,6 +28,7 @@ export function createContentController(targetDoc: Document = document, override
   const problemDetector = new ProblemDetector(registry);
   const languageDetector = new LanguageDetector();
   const editorDetector = new EditorDetector();
+  const activityIndicator = new ViewportActivityIndicator(targetDoc);
 
   let lastSignature = '';
 
@@ -216,6 +219,16 @@ export function createContentController(targetDoc: Document = document, override
           return { ok: result.ok, data: result };
         }
 
+        case 'BROWSER_ACTIVITY_INDICATOR': {
+          const payload = (msg.payload ?? {
+            status: 'idle',
+            phase: 'idle',
+            label: '',
+          }) as ViewportActivityIndicatorPayload;
+          activityIndicator.update(payload);
+          return { ok: true, data: { status: payload.status, phase: payload.phase } };
+        }
+
         default:
           return {
             ok: false,
@@ -257,7 +270,10 @@ export function createContentController(targetDoc: Document = document, override
 
   return {
     start,
-    stop: () => observer.stop(),
+    stop: () => {
+      observer.stop();
+      activityIndicator.clear();
+    },
     handleMessage,
     buildSnapshot,
   };

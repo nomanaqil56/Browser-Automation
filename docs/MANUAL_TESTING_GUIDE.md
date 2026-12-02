@@ -1,6 +1,6 @@
 # Browser-Automation — Manual Testing Guide (Google Chrome)
 
-This step-by-step guide walks you through installing **Browser-Automation** (`2.0.0`) into **Google Chrome**, connecting your own signed-in **Gemini** web session, and running 10 safe acceptance tests.
+This step-by-step guide walks you through installing **Browser-Automation** (`3.0.0`) into **Google Chrome**, connecting your own signed-in **Gemini** web session, and running 10 safe acceptance tests.
 
 ---
 
@@ -12,7 +12,7 @@ This step-by-step guide walks you through installing **Browser-Automation** (`2.
 4. Turn on **Developer mode** (toggle in the top-right corner).
 5. Click **Load unpacked**.
 6. Select the `dist` folder inside this repository (`d:\Coding\Projects\Personal Projects\Browser-Automation\dist`).
-7. Confirm **Browser-Automation** (`v2.0.0`) appears with zero Errors badges.
+7. Confirm **Browser-Automation** (`v3.0.0`) appears with zero Errors badges.
 8. Pin **Browser-Automation** from the Chrome Extensions toolbar puzzle icon, then click its toolbar icon to open the **Side Panel**.
 
 ---
@@ -27,20 +27,20 @@ This step-by-step guide walks you through installing **Browser-Automation** (`2.
 
 ## 3. Connecting Gemini & Selecting a Target Tab
 
-1. Open a browser tab to `https://gemini.google.com/app` and sign into your Google account.
-2. In the Browser-Automation Side Panel (**Dashboard** tab), click **Verify** beside Gemini status:
+1. Open a browser tab to `https://gemini.google.com/app` and sign into your Google account (Browser-Automation automatically refreshes readiness when your Gemini tab loads).
+2. In the Browser-Automation Side Panel (**Agent** tab), check the quiet status bar (or click **Verify**):
    - **Gemini Web Session Ready**: Composer and signed-in UI detected; ready for automation.
-   - **Gemini Sign-In Required**: Click **Gemini**, sign into Google in that tab, and click **Verify** again.
-   - **No Open Gemini Tab**: Click **Gemini** to open `gemini.google.com/app`.
-3. Under **Active Target Tab**, choose the non-Gemini webpage tab you want to control (or leave on your current tab / provide an optional start URL). Click **Refresh Tabs** if you open a tab manually.
+   - **Gemini Sign-In Required**: Click **Gemini**, sign into Google in that tab, and wait or click **Verify**.
+   - **No Open Gemini Tab**: Click **Gemini** to open `gemini.google.com/app` (or click **Use Local** if LM Studio is running).
+3. Your active webpage tab is automatically tracked under the top Target Browser Tab selector (use **Refresh Tabs** if needed, or click **Options** inside the composer to supply an optional start URL).
 
 ---
 
 ## 4. Controls & Monitoring Walkthrough
 
-- **Start:** Enter your natural-language goal under **Autonomous Task Input** and click **Start**.
-- **Monitor Progress:** Watch the status badge (`Planning`, `Running`, `Recovering`, `Needs Input`, `Paused`, `Completed`, `Stopped`), the 4-stage execution bar (`Understanding`, `Planning`, `Execution`, `Verification`), and click any task row inside **Execution Plan** to inspect dependencies, attempts, completion criteria, and errors.
-- **Activity Feed vs. Timeline:** Toggle between **Feed** and **Timeline** inside **Agent Activity** to view chronological timestamps and checkpoints.
+- **Start:** Enter your natural-language goal in the sticky bottom composer (**Auto** mode) and press **Enter** or click **Start**. Notice the subtle glowing border around the active browser viewport while the agent inspects, clicks, types, scrolls, navigates, and verifies—and fades away automatically upon completion or idle.
+- **Monitor Progress:** Watch the status badge (`Planning`, `Running`, `Recovering`, `Needs Input`, `Paused`, `Completed`, `Stopped`), the 4-stage lifecycle track (`Understanding`, `Planning`, `Execution`, `Verification`), and expand **Execution Plan** to click any task row for its Task Inspector (expected/actual results, evidence, dependencies, recovery history).
+- **Feed vs. Timeline:** Toggle between **Feed** and **Timeline** inside **Execution Plan** to view chronological steps and durable checkpoints.
 - **Granting Site Access:** If the agent pauses with `"Site permission is required..."`, click **Grant Access & Retry** inside the Recovery banner and allow access in Chrome's popup.
 - **Approvals & Previews:** Review cross-origin navigation, code insertion, or form actions in **User Approval Required**, then click **Approve Action** or **Decline & Pause**.
 - **Pause / Resume / Retry / Emergency Stop:** Click **Pause** to pause cleanly, **Resume** to continue safely, **Retry Current Step** to reset retries on a blocked task, or **Stop** (Emergency Stop) to halt everything immediately.

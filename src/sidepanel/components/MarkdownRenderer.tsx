@@ -43,7 +43,7 @@ function renderInlineFormatting(line: string, isDark: boolean) {
         <code
           key={idx}
           className={`rounded px-1 py-0.5 font-mono text-[11px] ${
-            isDark ? 'bg-slate-800 text-sky-300' : 'bg-slate-200 text-sky-800'
+            isDark ? 'bg-zinc-800 text-zinc-100' : 'bg-zinc-200 text-zinc-900'
           }`}
         >
           {tok.slice(1, -1)}
@@ -87,18 +87,18 @@ export function MarkdownRenderer({
           return (
             <div
               key={idx}
-              className={`overflow-hidden rounded-md border ${
-                isDark ? 'border-slate-700 bg-slate-950' : 'border-slate-300 bg-slate-900 text-slate-100'
+              className={`overflow-hidden rounded-lg border ${
+                isDark ? 'border-zinc-800 bg-zinc-950' : 'border-zinc-300 bg-zinc-900 text-zinc-100'
               }`}
             >
-              <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-2.5 py-1 text-[10px] text-slate-400">
+              <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
                 <span className="font-mono uppercase">{seg.lang}</span>
                 <div className="flex items-center gap-1.5">
                   {onOpenCodeInWorkspace && (
                     <button
                       type="button"
                       onClick={() => onOpenCodeInWorkspace(seg.code)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-sky-400 hover:bg-slate-800"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-800"
                     >
                       <Code2 className="h-3 w-3" />
                       <span>Workspace</span>
@@ -107,12 +107,12 @@ export function MarkdownRenderer({
                   <button
                     type="button"
                     onClick={() => void handleCopy(seg.code, idx)}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-zinc-800 hover:text-white"
                   >
                     {copiedIndex === idx ? (
                       <>
-                        <Check className="h-3 w-3 text-emerald-400" />
-                        <span className="text-emerald-400">Copied</span>
+                        <Check className="h-3 w-3 text-white" />
+                        <span className="text-white">Copied</span>
                       </>
                     ) : (
                       <>

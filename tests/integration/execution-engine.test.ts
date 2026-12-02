@@ -563,4 +563,161 @@ describe('AutonomousExecutionEngine Integration', () => {
     );
     expect(engine2.getState()?.permissionRequiredUrl).toBe('https://en.wikipedia.org/wiki/AI');
   });
+
+  it('replans and recovers autonomously when final verification fails, and drives viewport activity events', async () => {
+    const doc = makeSimulatedPage();
+    const contentCtrl = createContentController(doc, 'http://127.0.0.1:4100/invoice');
+    const tabCtrl = new BrowserTabController();
+    const indicatorEvents: Array<{ status: string; phase: string }> = [];
+
+    vi.mocked(
+      chrome.tabs.query as unknown as (q: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>
+    ).mockResolvedValue([
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(
+      chrome.tabs.get as unknown as (id: number) => Promise<chrome.tabs.Tab>
+    ).mockResolvedValue(
+      { id: 50, url: 'http://127.0.0.1:4100/invoice', title: 'Demo Workflow App', active: true, status: 'complete' } as chrome.tabs.Tab
+    );
+    vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, msg) => {
+      if (msg && typeof msg === 'object' && (msg as { type?: string }).type === 'BROWSER_ACTIVITY_INDICATOR') {
+        const p = (msg as { payload: { status: string; phase: string } }).payload;
+        indicatorEvents.push({ status: p.status, phase: p.phase });
+      }
+      return contentCtrl.handleMessage(msg);
+    });
+
+    let callIdx = 0;
+    const scripted = [
+      // 1. Initial Plan (omits Save click initially so verification catches it!)
+      JSON.stringify({
+        objective: 'Enter Grace and save invoice',
+        tasks: [
+          {
+            id: 'task-001',
+            description: 'Enter Grace',
+            priority: 'high',
+            dependencies: [],
+            executionMethod: 'browser_action',
+            completionCriteria: 'Customer Name equals Grace',
+            expectedResult: 'Field displays Grace',
+          },
+        ],
+      }),
+      // 2. Type Grace
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'type',
+        target: { label: 'Customer Name' },
+        text: 'Grace',
+        rationale: 'Fill Customer Name',
+        expectedOutcome: 'Field updated to Grace',
+      }),
+      // 3. Complete task-001
+      JSON.stringify({
+        taskId: 'task-001',
+        type: 'complete_task',
+        rationale: 'Typed Grace',
+        expectedOutcome: 'Proceed to verify',
+        resultNote: 'Input value verified Grace',
+      }),
+      // 4. First Final Verification fails -> Save Entry was not clicked yet!
+      JSON.stringify({
+        objectiveCompleted: false,
+        summary: 'Name typed but Save Entry was not clicked.',
+        remainingGaps: ['Save Entry button must be clicked so status shows Saved invoice for Grace'],
+      }),
+      // 5. Verification Recovery Replan produces corrective task-v01
+      JSON.stringify({
+        tasks: [
+          {
+            id: 'task-v01',
+            description: 'Click Save Entry button',
+            priority: 'high',
+            dependencies: ['task-001'],
+            executionMethod: 'browser_action',
+            completionCriteria: 'Banner reads Saved invoice for Grace',
+          },
+        ],
+      }),
+      // 6. Click Save Entry for task-v01
+      JSON.stringify({
+        taskId: 'task-v01',
+        type: 'click',
+        target: { text: 'Save Entry' },
+        rationale: 'Click Save Entry to satisfy missing criterion',
+        expectedOutcome: 'Banner updates',
+      }),
+      // 7. Complete task-v01
+      JSON.stringify({
+        taskId: 'task-v01',
+        type: 'complete_task',
+        rationale: 'Banner confirmed Saved invoice for Grace',
+        expectedOutcome: 'Done',
+        resultNote: 'Confirmed saved banner',
+      }),
+      // 8. Second Final Verification succeeds!
+      JSON.stringify({
+        objectiveCompleted: true,
+        summary: 'Recovered after verification check and saved invoice for Grace.',
+        expectedResults: ['Customer Grace entered', 'Invoice saved'],
+        actualResults: ['Saved invoice for Grace displayed'],
+        evidence: ['DOM banner confirms Saved invoice for Grace'],
+        remainingGaps: [],
+      }),
+    ];
+
+    const fakeGemini = {
+      checkStatus: vi.fn(async () => ({
+        state: 'connected' as const,
+        tabId: 90,
+        url: 'https://gemini.google.com/app',
+        title: 'Google Gemini',
+        authenticated: true,
+        interfaceReady: true,
+        isGenerating: false,
+        messageCount: 0,
+        lastCheckedAt: Date.now(),
+      })),
+      sendPrompt: vi.fn(async () => {
+        const text = scripted[callIdx] ?? scripted[scripted.length - 1]!;
+        callIdx++;
+        return {
+          text,
+          responseIndex: callIdx,
+          conversationUrl: 'https://gemini.google.com/app',
+          completedAt: Date.now(),
+          durationMs: 10,
+          tabId: 90,
+        };
+      }),
+      cancelPrompt: vi.fn(async () => true),
+    } as unknown as GeminiWebBridge;
+
+    const engine = new AutonomousExecutionEngine({
+      geminiBridge: fakeGemini,
+      tabController: tabCtrl,
+      aiClient: new AIClient(),
+    });
+
+    await engine.startTask({ objective: 'Enter Grace and save invoice', targetTabId: 50 });
+
+    await vi.waitFor(
+      () => {
+        expect(engine.getState()?.status).toBe('completed');
+      },
+      { timeout: 6000 }
+    );
+
+    const state = engine.getState()!;
+    expect(state.verificationAttempts).toBe(1);
+    expect(state.finalVerification?.objectiveCompleted).toBe(true);
+    expect(state.finalVerification?.evidence).toContain('DOM banner confirms Saved invoice for Grace');
+    expect((doc.querySelector('#result') as HTMLElement).textContent).toBe('Saved invoice for Grace');
+    expect(state.plan?.tasks.find((t) => t.id === 'task-001')?.evidence?.length).toBeGreaterThan(0);
+    expect(indicatorEvents.some((e) => e.phase === 'typing')).toBe(true);
+    expect(indicatorEvents.some((e) => e.phase === 'clicking')).toBe(true);
+    expect(indicatorEvents.some((e) => e.status === 'completed')).toBe(true);
+  });
 });

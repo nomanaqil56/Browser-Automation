@@ -63,14 +63,14 @@ export function WorkspacePage({
     }
   };
 
-  const btnCls = `inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+  const btnCls = `inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
     isDark
-      ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+      ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+      : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100'
   }`;
 
   return (
-    <div className="flex h-full flex-col p-3 gap-2.5">
+    <div className="flex h-full flex-col p-3.5 gap-2.5">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0">
         <div className="flex items-center gap-1.5">
@@ -78,10 +78,10 @@ export function WorkspacePage({
             aria-label="Workspace Language"
             value={language}
             onChange={(e) => void onSelectLanguage(e.target.value as SupportedLanguage)}
-            className={`rounded border px-2 py-1 text-xs font-medium outline-none ${
+            className={`rounded-md border px-2 py-1 text-xs font-medium outline-none ${
               isDark
-                ? 'border-slate-700 bg-slate-900 text-slate-100'
-                : 'border-slate-300 bg-white text-slate-900'
+                ? 'border-zinc-800 bg-zinc-900 text-zinc-100'
+                : 'border-zinc-300 bg-white text-zinc-900'
             }`}
           >
             {SUPPORTED_LANGUAGES.map((lang) => (
@@ -134,7 +134,11 @@ export function WorkspacePage({
                   : editorDetection.reason
                 : 'Insert into detected page editor'
             }
-            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50 ${
+              isDark
+                ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+                : 'bg-zinc-900 text-white hover:bg-zinc-800'
+            }`}
           >
             <ArrowUpFromLine className="h-3 w-3" />
             <span>Insert into Editor</span>
@@ -144,7 +148,7 @@ export function WorkspacePage({
 
       {/* Editor integration notice if page editor is restricted or missing */}
       {editorDetection && !editorDetection.supportsDirectInsertion && (
-        <div className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
+        <div className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300">
           {editorDetection.reason ||
             'Direct page insertion is disabled or restricted on this site. You can review and copy code here.'}
         </div>
@@ -168,18 +172,18 @@ export function WorkspacePage({
         {complexity && (
           <div
             className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] ${
-              isDark ? 'border-slate-800 bg-slate-900/60 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-600'
+              isDark ? 'border-zinc-800 bg-zinc-900/60 text-zinc-400' : 'border-zinc-200 bg-zinc-50 text-zinc-600'
             }`}
           >
             <span>
-              Heuristic estimate: <code className="text-sky-400">{complexity.estimatedTime}</code> time ·{' '}
-              <code className="text-sky-400">{complexity.estimatedSpace}</code> space
+              Heuristic estimate: <code className={isDark ? 'text-zinc-200' : 'text-zinc-900'}>{complexity.estimatedTime}</code> time ·{' '}
+              <code className={isDark ? 'text-zinc-200' : 'text-zinc-900'}>{complexity.estimatedSpace}</code> space
             </span>
           </div>
         )}
 
         {constraintWarning && (
-          <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
+          <div className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300">
             {constraintWarning}
           </div>
         )}

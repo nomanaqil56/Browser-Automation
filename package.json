@@ -1,8 +1,8 @@
 {
   "name": "browser-automation",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Browser-Automation — Local autonomous AI browser agent Chrome extension using your existing Gemini web session, agent.md planning, and GUVI CodeKata integration.",
+  "description": "Browser-Automation — General-purpose local autonomous AI browser agent Chrome extension using your existing Gemini web session and agent.md.",
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-extension.mjs --watch",

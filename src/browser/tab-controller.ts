@@ -10,6 +10,7 @@ import type {
   PageObservation,
   ProposedAction,
   SupportedLanguage,
+  ViewportActivityIndicatorPayload,
 } from '@/shared/types';
 
 export class BrowserTabController {
@@ -135,6 +136,29 @@ export class BrowserTabController {
     return response.data as T;
   }
 
+  public async setViewportActivity(
+    tabId: number | null | undefined,
+    indicator: ViewportActivityIndicatorPayload
+  ): Promise<void> {
+    if (typeof tabId !== 'number' || tabId <= 0) return;
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (!tab || typeof tab.id !== 'number' || isRestrictedBrowserUrl(tab.url) || isGeminiUrl(tab.url)) {
+        return;
+      }
+      if (indicator.status !== 'idle') {
+        await this.ensureContentScript(tab.id);
+      }
+      await chrome.tabs.sendMessage(tab.id, {
+        type: 'BROWSER_ACTIVITY_INDICATOR',
+        tabId: tab.id,
+        payload: indicator,
+      });
+    } catch {
+      // Non-fatal: indicator never interrupts execution if tab closes, navigates, or lacks permission
+    }
+  }
+
   public async observePage(tabId: number, maxSummaryChars = 2500): Promise<PageObservation> {
     const tab = await this.resolveTargetTab(tabId);
     return this.sendToTab<PageObservation>(tab, {
@@ -212,13 +236,21 @@ export class BrowserTabController {
     await chrome.tabs.update(tab.id!, { url });
     const updatedTab = await waitPromise;
     const afterUrl = updatedTab.url ?? url;
+    const redirectedBlocked = isRestrictedBrowserUrl(afterUrl);
 
     return {
-      ok: true,
+      ok: !redirectedBlocked,
       actionType: 'navigate',
-      summary: `Navigated tab ${tab.id} to ${afterUrl}`,
-      verifiedOutcome: afterUrl.startsWith(new URL(url).origin),
+      summary: redirectedBlocked
+        ? `Navigation landed on restricted page (${afterUrl}); automation paused for safety.`
+        : `Navigated tab ${tab.id} to ${afterUrl}`,
+      verifiedOutcome: !redirectedBlocked && afterUrl.startsWith(new URL(url).origin),
       stateChanged: afterUrl !== beforeUrl,
+      evidence: [
+        `Before URL: ${beforeUrl || 'about:blank'}`,
+        `After URL: ${afterUrl}`,
+        `Title: ${updatedTab.title ?? 'Loaded page'}`,
+      ],
       beforeUrl,
       afterUrl,
       timestamp: Date.now(),

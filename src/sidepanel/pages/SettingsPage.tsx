@@ -100,10 +100,26 @@ export function SettingsPage({
     };
   }, [section]);
 
-  const inputCls = `w-full rounded-md border px-2.5 py-1.5 text-xs outline-none ${
+  const inputCls = `w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${
     isDark
-      ? 'border-slate-700 bg-slate-950 text-slate-100 focus:border-sky-500'
-      : 'border-slate-300 bg-white text-slate-900 focus:border-sky-500'
+      ? 'border-zinc-800 bg-zinc-950 text-zinc-100 focus:border-zinc-500'
+      : 'border-zinc-300 bg-white text-zinc-900 focus:border-zinc-600'
+  }`;
+
+  const primaryBtn = `inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+    isDark
+      ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+      : 'bg-zinc-900 text-white hover:bg-zinc-800'
+  }`;
+
+  const subtleCard = `rounded-xl border p-2.5 ${
+    isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-zinc-200 bg-white'
+  }`;
+
+  const subtleBtn = `inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+    isDark
+      ? 'border-zinc-800 text-zinc-200 hover:bg-zinc-800'
+      : 'border-zinc-300 text-zinc-800 hover:bg-zinc-100'
   }`;
 
   const activeMode = draft.ai.mode;
@@ -182,18 +198,26 @@ export function SettingsPage({
   ];
 
   return (
-    <div className="p-3 space-y-3">
+    <div className="p-3.5 space-y-3">
       {/* Sub-navigation */}
-      <div className="grid grid-cols-5 gap-1 rounded-lg border border-slate-800 p-1 bg-slate-900/50">
+      <div
+        className={`grid grid-cols-5 gap-1 rounded-xl border p-1 ${
+          isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-zinc-200 bg-zinc-100'
+        }`}
+      >
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setSection(t.id)}
-            className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
+            className={`rounded-lg py-1 text-[11px] font-medium transition-colors ${
               section === t.id
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
+                ? isDark
+                  ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                  : 'bg-zinc-900 text-white font-semibold'
+                : isDark
+                  ? 'text-zinc-400 hover:text-zinc-200'
+                  : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
             {t.label}
@@ -202,7 +226,13 @@ export function SettingsPage({
       </div>
 
       {settingsMsg && (
-        <div className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-300">
+        <div
+          className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            isDark
+              ? 'border-zinc-700 bg-zinc-900 text-zinc-200'
+              : 'border-zinc-300 bg-white text-zinc-800'
+          }`}
+        >
           {settingsMsg}
         </div>
       )}
@@ -214,10 +244,14 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'gemini_web' } })}
-              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium transition-colors ${
                 activeMode === 'gemini_web'
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                  : 'border-slate-700 text-slate-400'
+                  ? isDark
+                    ? 'border-white bg-zinc-900 text-white'
+                    : 'border-zinc-900 bg-zinc-900 text-white'
+                  : isDark
+                    ? 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    : 'border-zinc-200 text-zinc-600 hover:text-zinc-900'
               }`}
             >
               Gemini Web
@@ -225,10 +259,14 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'local' } })}
-              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium transition-colors ${
                 activeMode === 'local'
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                  : 'border-slate-700 text-slate-400'
+                  ? isDark
+                    ? 'border-white bg-zinc-900 text-white'
+                    : 'border-zinc-900 bg-zinc-900 text-white'
+                  : isDark
+                    ? 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    : 'border-zinc-200 text-zinc-600 hover:text-zinc-900'
               }`}
             >
               Local AI
@@ -236,10 +274,14 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => setDraft({ ...draft, ai: { ...draft.ai, mode: 'cloud' } })}
-              className={`rounded-lg border py-2 px-1 text-[11px] font-medium ${
+              className={`rounded-lg border py-2 px-1 text-[11px] font-medium transition-colors ${
                 activeMode === 'cloud'
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                  : 'border-slate-700 text-slate-400'
+                  ? isDark
+                    ? 'border-white bg-zinc-900 text-white'
+                    : 'border-zinc-900 bg-zinc-900 text-white'
+                  : isDark
+                    ? 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    : 'border-zinc-200 text-zinc-600 hover:text-zinc-900'
               }`}
             >
               Cloud API
@@ -248,16 +290,16 @@ export function SettingsPage({
 
           {activeMode === 'gemini_web' ? (
             <div className="space-y-2.5">
-              <div className="rounded-md border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200 space-y-1">
+              <div className={subtleCard + ' text-[11px] space-y-1'}>
                 <div className="font-semibold">Free Gemini Browser Login Mode</div>
-                <p>
-                  Uses your existing logged-in <code className="text-sky-300">gemini.google.com</code>{' '}
+                <p className="text-zinc-400">
+                  Uses your existing logged-in <code className="font-mono">gemini.google.com</code>{' '}
                   tab without requiring an API key or paid subscription.
                 </p>
                 <button
                   type="button"
                   onClick={() => void onOpenGeminiTab()}
-                  className="inline-flex items-center gap-1 text-sky-300 underline"
+                  className="inline-flex items-center gap-1 underline"
                 >
                   <ExternalLink className="h-3 w-3" />
                   <span>Open / Focus Gemini Tab</span>
@@ -265,7 +307,7 @@ export function SettingsPage({
               </div>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">Preferred Gemini Tab</span>
+                <span className="text-[11px] text-zinc-400">Preferred Gemini Tab</span>
                 <select
                   value={draft.ai.geminiWeb.preferredTabId ?? ''}
                   onChange={(e) =>
@@ -292,7 +334,7 @@ export function SettingsPage({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">Response Timeout (ms)</span>
+                <span className="text-[11px] text-zinc-400">Response Timeout (ms)</span>
                 <input
                   type="number"
                   step="5000"
@@ -315,7 +357,7 @@ export function SettingsPage({
                 />
               </label>
 
-              <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+              <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
                 <span>Auto-open Gemini tab if none found</span>
                 <input
                   type="checkbox"
@@ -332,7 +374,7 @@ export function SettingsPage({
                 />
               </label>
 
-              <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+              <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
                 <span>Start fresh Gemini chat per task</span>
                 <input
                   type="checkbox"
@@ -352,12 +394,12 @@ export function SettingsPage({
                 />
               </label>
 
-              <div className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 text-[11px] text-slate-300 space-y-0.5">
+              <div className={subtleCard + ' text-[11px] space-y-0.5'}>
                 <div className="font-semibold">
                   Gemini Status: {geminiStatus?.state ?? connectionStatus.state}
                 </div>
                 {geminiStatus?.errorMessage && (
-                  <p className="text-amber-300">{geminiStatus.errorMessage}</p>
+                  <p className="text-zinc-400">{geminiStatus.errorMessage}</p>
                 )}
               </div>
             </div>
@@ -365,7 +407,7 @@ export function SettingsPage({
             <>
               {activeMode === 'cloud' && (
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Cloud Provider</span>
+                  <span className="text-[11px] text-zinc-400">Cloud Provider</span>
                   <select
                     value={draft.ai.cloud.preset}
                     onChange={(e) => handleCloudPresetChange(e.target.value as CloudProviderPreset)}
@@ -381,7 +423,7 @@ export function SettingsPage({
               )}
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">OpenAI-Compatible Base Endpoint</span>
+                <span className="text-[11px] text-zinc-400">OpenAI-Compatible Base Endpoint</span>
                 <input
                   type="url"
                   value={activeConfig.endpoint}
@@ -393,12 +435,12 @@ export function SettingsPage({
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">Model</span>
+                  <span className="text-[11px] text-zinc-400">Model</span>
                   <button
                     type="button"
                     disabled={discovering}
                     onClick={() => void handleDiscover()}
-                    className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline disabled:opacity-50"
+                    className="inline-flex items-center gap-1 text-[11px] underline disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${discovering ? 'animate-spin' : ''}`} />
                     <span>Discover Models</span>
@@ -431,7 +473,7 @@ export function SettingsPage({
               </div>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-zinc-400">
                   API Key {activeMode === 'local' ? '(optional for local servers)' : '(stored locally only)'}
                 </span>
                 <input
@@ -445,11 +487,7 @@ export function SettingsPage({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleSaveAndTest()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
-          >
+          <button type="button" onClick={() => void handleSaveAndTest()} className={`w-full ${primaryBtn}`}>
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>Save & Test AI Connection</span>
           </button>
@@ -461,7 +499,7 @@ export function SettingsPage({
         <div className="space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Max Retries / Action</span>
+              <span className="text-[11px] text-zinc-400">Max Retries / Action</span>
               <input
                 type="number"
                 min={1}
@@ -481,7 +519,7 @@ export function SettingsPage({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Max Total Actions</span>
+              <span className="text-[11px] text-zinc-400">Max Total Actions</span>
               <input
                 type="number"
                 min={5}
@@ -501,7 +539,7 @@ export function SettingsPage({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Max AI Requests</span>
+              <span className="text-[11px] text-zinc-400">Max AI Requests</span>
               <input
                 type="number"
                 min={3}
@@ -521,7 +559,7 @@ export function SettingsPage({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Loop Threshold</span>
+              <span className="text-[11px] text-zinc-400">Loop Threshold</span>
               <input
                 type="number"
                 min={2}
@@ -541,7 +579,7 @@ export function SettingsPage({
             </label>
           </div>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+          <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
             <span>Require approval before navigating</span>
             <input
               type="checkbox"
@@ -555,7 +593,7 @@ export function SettingsPage({
             />
           </label>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+          <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
             <span>Require approval before inserting code</span>
             <input
               type="checkbox"
@@ -569,7 +607,7 @@ export function SettingsPage({
             />
           </label>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+          <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
             <span>Require approval before form submission</span>
             <input
               type="checkbox"
@@ -584,7 +622,7 @@ export function SettingsPage({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Default Programming Language</span>
+            <span className="text-[11px] text-zinc-400">Default Programming Language</span>
             <select
               value={draft.general.defaultLanguage}
               onChange={(e) =>
@@ -607,7 +645,7 @@ export function SettingsPage({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Interface Theme</span>
+            <span className="text-[11px] text-zinc-400">Interface Theme</span>
             <select
               value={draft.general.theme}
               onChange={(e) =>
@@ -618,16 +656,12 @@ export function SettingsPage({
               }
               className={inputCls}
             >
-              <option value="dark">Dark (Default)</option>
-              <option value="light">Light</option>
+              <option value="dark">Charcoal Dark (Default)</option>
+              <option value="light">Alabaster Light</option>
             </select>
           </label>
 
-          <button
-            type="button"
-            onClick={() => void onSaveSettings(draft, false)}
-            className="w-full rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
-          >
+          <button type="button" onClick={() => void onSaveSettings(draft, false)} className={`w-full ${primaryBtn}`}>
             Save Execution Settings
           </button>
         </div>
@@ -637,8 +671,8 @@ export function SettingsPage({
       {section === 'browser' && (
         <div className="space-y-3">
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-slate-300">Website Adapters</h3>
-            <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <h3 className="text-xs font-semibold text-zinc-300">Website Adapters</h3>
+            <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
               <span>GUVI CodeKata Adapter (guvi.in)</span>
               <input
                 type="checkbox"
@@ -651,7 +685,7 @@ export function SettingsPage({
                 }
               />
             </label>
-            <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+            <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
               <span>Generic Coding & Page Adapter</span>
               <input
                 type="checkbox"
@@ -664,19 +698,15 @@ export function SettingsPage({
                 }
               />
             </label>
-            <button
-              type="button"
-              onClick={() => void onSaveSettings(draft, false)}
-              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
-            >
+            <button type="button" onClick={() => void onSaveSettings(draft, false)} className={`w-full ${primaryBtn}`}>
               Save Adapter Preferences
             </button>
           </div>
 
-          <div className="rounded-lg border border-slate-800 p-2.5 space-y-2 text-xs">
+          <div className={subtleCard + ' space-y-2 text-xs'}>
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1 font-semibold">
-                <Shield className="h-3.5 w-3.5 text-sky-400" />
+                <Shield className="h-3.5 w-3.5" />
                 Site Permissions
               </span>
               {pageContext?.url && /^https?:\/\//.test(pageContext.url) && (
@@ -685,14 +715,14 @@ export function SettingsPage({
                   onClick={() =>
                     void requestOriginPermission(pageContext.url).then(() => refreshPerms())
                   }
-                  className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-500/25"
+                  className={subtleBtn + ' py-0.5 px-2 text-[11px]'}
                 >
                   Grant Active Site
                 </button>
               )}
             </div>
 
-            <div className="space-y-1 text-[11px] text-slate-400">
+            <div className="space-y-1 text-[11px] text-zinc-400">
               {permissionsInfo.origins.length === 0 ? (
                 <p>Only default manifest host permissions active.</p>
               ) : (
@@ -706,7 +736,7 @@ export function SettingsPage({
                         <button
                           type="button"
                           onClick={() => void revokeOriginPermission(origin).then(() => refreshPerms())}
-                          className="text-rose-400 hover:underline"
+                          className="underline hover:text-white"
                         >
                           Revoke
                         </button>
@@ -722,9 +752,9 @@ export function SettingsPage({
       {/* PRIVACY & LOGGING SETTINGS */}
       {section === 'privacy' && (
         <div className="space-y-3">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 space-y-1">
+          <div className={subtleCard + ' text-[11px] space-y-1'}>
             <div className="font-semibold">Cloud Gemini Data Sharing Disclosure</div>
-            <p>
+            <p className="text-zinc-400">
               Prompts and approved minimal page observations sent through your Gemini browser tab
               are transmitted to Google under your active Google session. This extension never
               reads cookies, saved passwords, auth tokens, or unrelated tabs.
@@ -732,7 +762,7 @@ export function SettingsPage({
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Page Context Sharing Policy</span>
+            <span className="text-[11px] text-zinc-400">Page Context Sharing Policy</span>
             <select
               value={draft.ai.geminiWeb.sharingPolicy}
               onChange={(e) =>
@@ -756,7 +786,7 @@ export function SettingsPage({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-400">Max Context Characters Sent to Gemini</span>
+            <span className="text-[11px] text-zinc-400">Max Context Characters Sent to Gemini</span>
             <input
               type="number"
               min={800}
@@ -779,7 +809,7 @@ export function SettingsPage({
             />
           </label>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+          <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
             <span>Enable local activity logging</span>
             <input
               type="checkbox"
@@ -793,7 +823,7 @@ export function SettingsPage({
             />
           </label>
 
-          <label className="flex items-center justify-between rounded-lg border border-slate-800 p-2.5 text-xs">
+          <label className={`flex items-center justify-between text-xs ${subtleCard}`}>
             <span>Allow permitted visible tab screenshots</span>
             <input
               type="checkbox"
@@ -807,26 +837,22 @@ export function SettingsPage({
             />
           </label>
 
-          <button
-            type="button"
-            onClick={() => void onSaveSettings(draft, false)}
-            className="w-full rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
-          >
+          <button type="button" onClick={() => void onSaveSettings(draft, false)} className={`w-full ${primaryBtn}`}>
             Save Privacy Settings
           </button>
 
-          <div className="rounded-lg border border-slate-800 p-2.5 space-y-1.5 text-[11px]">
+          <div className={subtleCard + ' space-y-1.5 text-[11px]'}>
             <div className="flex items-center justify-between">
               <span className="font-semibold">Local Execution Logs ({localAgentLogs.length})</span>
               <button
                 type="button"
                 onClick={() => void clearLocalAgentLogs()}
-                className="text-rose-400 hover:underline"
+                className="underline hover:text-white"
               >
                 Clear Logs
               </button>
             </div>
-            <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px] text-slate-400">
+            <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px] text-zinc-400">
               {localAgentLogs.slice(-10).map((l) => (
                 <div key={l.id} className="truncate">
                   [{l.phase}] {l.title}
@@ -840,17 +866,17 @@ export function SettingsPage({
       {/* STORAGE SETTINGS */}
       {section === 'storage' && (
         <div className="space-y-3">
-          <div className="rounded-lg border border-slate-800 p-2.5 text-xs space-y-1">
+          <div className={subtleCard + ' text-xs space-y-1'}>
             <div className="flex justify-between">
-              <span className="text-slate-400">Stored Conversations</span>
+              <span className="text-zinc-400">Stored Conversations</span>
               <span className="font-mono">{sessions.length}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Recent Problems</span>
+              <span className="text-zinc-400">Recent Problems</span>
               <span className="font-mono">{recentProblemCount}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Local Agent Logs</span>
+              <span className="text-zinc-400">Local Agent Logs</span>
               <span className="font-mono">{localAgentLogs.length}</span>
             </div>
           </div>
@@ -861,7 +887,7 @@ export function SettingsPage({
               onClick={() =>
                 triggerDownload('browser-automation-history.json', exportSessionsToJson(sessions))
               }
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-xs hover:bg-slate-800"
+              className={subtleBtn}
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export JSON</span>
@@ -876,7 +902,7 @@ export function SettingsPage({
                   'text/markdown'
                 )
               }
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-xs hover:bg-slate-800"
+              className={subtleBtn}
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export MD</span>
@@ -890,14 +916,14 @@ export function SettingsPage({
                 triggerDownload('browser-automation-settings-redacted.json', json)
               )
             }
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs hover:bg-slate-800"
+            className={`w-full ${subtleBtn}`}
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export Settings (API Keys Redacted)</span>
           </button>
 
-          <div className="space-y-1.5 rounded-lg border border-slate-800 p-2.5">
-            <span className="text-[11px] font-semibold text-slate-300">Import Settings JSON</span>
+          <div className={subtleCard + ' space-y-1.5'}>
+            <span className="text-[11px] font-semibold">Import Settings JSON</span>
             <textarea
               rows={3}
               value={importText}
@@ -909,7 +935,7 @@ export function SettingsPage({
               type="button"
               disabled={!importText.trim()}
               onClick={() => void handleImportSettings()}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 text-xs hover:bg-slate-800 disabled:opacity-50"
+              className={subtleBtn + ' py-1'}
             >
               <Upload className="h-3 w-3" />
               <span>Import Settings</span>
@@ -920,19 +946,19 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+              className={`w-full ${subtleBtn}`}
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clear Conversation & Problem History</span>
             </button>
           ) : (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 space-y-2 text-xs">
-              <p className="text-rose-200">Delete all stored conversations and recent problems?</p>
+            <div className={subtleCard + ' space-y-2 text-xs'}>
+              <p>Delete all stored conversations and recent problems?</p>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmClear(false)}
-                  className="flex-1 rounded border border-slate-700 py-1 hover:bg-slate-800"
+                  className={`flex-1 ${subtleBtn} py-1`}
                 >
                   Cancel
                 </button>
@@ -942,7 +968,7 @@ export function SettingsPage({
                     setConfirmClear(false);
                     void onClearHistory();
                   }}
-                  className="flex-1 rounded bg-rose-600 py-1 font-medium text-white hover:bg-rose-500"
+                  className={`flex-1 ${primaryBtn} py-1`}
                 >
                   Confirm Clear
                 </button>

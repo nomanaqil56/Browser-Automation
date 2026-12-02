@@ -56,6 +56,25 @@ export function matchesOriginPattern(url: string, pattern: string): boolean {
   const trimmed = pattern.trim();
   if (!trimmed) return false;
   if (trimmed === '*://*/*') return /^https?:\/\//i.test(url);
+  if (trimmed === 'https://*/*') return /^https:\/\//i.test(url);
+  if (trimmed === 'http://*/*') return /^http:\/\//i.test(url);
+
+  // Support wildcard subdomain patterns like https://*.example.com/*
+  const wildcardSubdomain = trimmed.match(/^(https?):\/\/\*\.([^/*]+)(\/.*)?$/i);
+  if (wildcardSubdomain) {
+    try {
+      const parsed = new URL(url);
+      const scheme = `${wildcardSubdomain[1]!.toLowerCase()}:`;
+      const baseHost = wildcardSubdomain[2]!.toLowerCase();
+      return (
+        parsed.protocol.toLowerCase() === scheme &&
+        (parsed.hostname.toLowerCase() === baseHost ||
+          parsed.hostname.toLowerCase().endsWith(`.${baseHost}`))
+      );
+    } catch {
+      return false;
+    }
+  }
 
   if (trimmed.endsWith('/*')) {
     const prefix = trimmed.slice(0, -1);

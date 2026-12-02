@@ -410,6 +410,7 @@ export interface ActionExecutionResult {
   verifiedOutcome: boolean;
   stateChanged: boolean;
   partialSuccess?: boolean;
+  evidence?: string[];
   data?: unknown;
   screenshotDataUrl?: string;
   error?: SerializedAppError;
@@ -492,6 +493,12 @@ export interface AgentTask {
   status: TaskStatus;
   executionMethod: TaskExecutionMethod;
   completionCriteria: string;
+  expectedResult?: string;
+  actualResult?: string;
+  evidence?: string[];
+  missingRequirements?: string[];
+  recoveryHistory?: string[];
+  verificationStatus?: 'unverified' | 'verified' | 'failed';
   retryPolicy: TaskRetryPolicy;
   lastError?: string;
   resultSummary?: string;
@@ -579,10 +586,48 @@ export interface TabObservationSummary {
   capturedAt: number;
 }
 
+export type ViewportIndicatorStatus = 'idle' | 'active' | 'waiting' | 'error' | 'completed';
+
+export type ViewportIndicatorPhase =
+  | 'idle'
+  | 'analyzing'
+  | 'inspecting'
+  | 'clicking'
+  | 'typing'
+  | 'scrolling'
+  | 'navigating'
+  | 'executing'
+  | 'verifying'
+  | 'waiting'
+  | 'error'
+  | 'completed';
+
+export interface ViewportActivityIndicatorPayload {
+  status: ViewportIndicatorStatus;
+  phase: ViewportIndicatorPhase;
+  label: string;
+  autoHideMs?: number;
+}
+
+export interface ProviderAvailabilityInfo {
+  activeMode: AIProviderMode;
+  geminiReady: boolean;
+  geminiState: GeminiConnectionState;
+  localReady: boolean;
+  localEndpoint: string;
+  localModels: AIModelInfo[];
+  cloudConfigured: boolean;
+  recommendedMode: AIProviderMode;
+}
+
 export interface FinalVerificationReport {
   objectiveCompleted: boolean;
   summary: string;
+  expectedResults?: string[];
+  actualResults?: string[];
+  evidence?: string[];
   remainingGaps: string[];
+  recoveryHistory?: string[];
   verifiedAt: number;
 }
 
@@ -635,11 +680,14 @@ export interface AutonomousSessionState {
   checkpoints: ExecutionCheckpoint[];
   tabObservations?: Record<number, TabObservationSummary>;
   retryCounters: Record<string, number>;
+  verificationAttempts?: number;
   totalActionsExecuted: number;
   totalGeminiRequests: number;
   lastSuccessfulResponseAt?: number;
   lastObservation: PageObservation | null;
   lastSuccessfulAction: ActionExecutionResult | null;
+  lastScreenshotDataUrl?: string;
+  viewportActivity?: ViewportActivityIndicatorPayload;
   recoveryNotes: string[];
   blockerReason?: string;
   permissionRequiredUrl?: string;
@@ -673,6 +721,7 @@ export type MessageType =
   | 'AI_CANCEL'
   | 'AI_TEST_CONNECTION'
   | 'AI_LIST_MODELS'
+  | 'AI_DETECT_PROVIDERS'
   | 'CONNECTION_STATUS'
   | 'GET_PAGE_CONTEXT'
   | 'INJECT_CONTENT_SCRIPT'
@@ -688,6 +737,7 @@ export type MessageType =
   | 'BROWSER_OBSERVE_PAGE'
   | 'BROWSER_EXECUTE_ACTION'
   | 'BROWSER_LIST_TABS'
+  | 'BROWSER_ACTIVITY_INDICATOR'
   // Autonomous Agent Orchestrator messages
   | 'AGENT_START_TASK'
   | 'AGENT_PAUSE'

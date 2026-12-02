@@ -25,13 +25,13 @@ export function HistoryPage({
   const isDark = theme === 'dark';
 
   return (
-    <div className="space-y-4 p-3">
+    <div className="space-y-4 p-3.5">
       <section className="space-y-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
           Autonomous Agent Runs ({agentHistory.length})
         </h2>
         {agentHistory.length === 0 ? (
-          <p className="text-xs text-slate-400">No autonomous workflow runs recorded yet.</p>
+          <p className="text-xs text-zinc-500">No autonomous workflow runs recorded yet.</p>
         ) : (
           <div className="space-y-1.5">
             {agentHistory.map((run) => {
@@ -41,26 +41,33 @@ export function HistoryPage({
               return (
                 <div
                   key={run.sessionId}
-                  className={`rounded-lg border p-2.5 text-xs ${
-                    isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'
+                  className={`rounded-xl border p-2.5 text-xs ${
+                    isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-zinc-200 bg-white'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 font-medium truncate">
-                      <Bot className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                    <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                      <Bot className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{run.objective}</span>
                     </span>
-                    <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                        isDark ? 'bg-zinc-800 text-zinc-200' : 'bg-zinc-100 text-zinc-800'
+                      }`}
+                    >
                       {run.status}
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-400">
+                  <div className="mt-1 flex items-center gap-3 text-[10px] text-zinc-400">
                     <span>
                       Tasks: {done}/{total}
                     </span>
                     <span>Actions: {run.totalActionsExecuted}</span>
                     <span>{new Date(run.updatedAt).toLocaleString()}</span>
                   </div>
+                  {run.finalSummary && (
+                    <p className="mt-1 text-[10px] text-zinc-400 line-clamp-2">{run.finalSummary}</p>
+                  )}
                 </div>
               );
             })}
@@ -70,7 +77,7 @@ export function HistoryPage({
 
       <section className="space-y-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
             Conversation Sessions ({sessions.length})
           </h2>
         </div>
@@ -81,12 +88,14 @@ export function HistoryPage({
             return (
               <div
                 key={session.id}
-                className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
+                className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
                   isActive
-                    ? 'border-sky-500/50 bg-sky-500/10'
+                    ? isDark
+                      ? 'border-zinc-500 bg-zinc-900'
+                      : 'border-zinc-800 bg-zinc-100'
                     : isDark
-                      ? 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
+                      ? 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700'
+                      : 'border-zinc-200 bg-white hover:border-zinc-300'
                 }`}
               >
                 <button
@@ -95,7 +104,7 @@ export function HistoryPage({
                   className="min-w-0 flex-1 text-left"
                 >
                   <p className="text-xs font-medium truncate">{session.title}</p>
-                  <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400">
+                  <div className="mt-0.5 flex items-center gap-2 text-[10px] text-zinc-400">
                     <span className="inline-flex items-center gap-0.5">
                       <Code2 className="h-2.5 w-2.5" />
                       {session.selectedLanguage}
@@ -116,7 +125,7 @@ export function HistoryPage({
                   onClick={() => void onDeleteSession(session.id)}
                   title="Delete session"
                   aria-label={`Delete session ${session.title}`}
-                  className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                  className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -127,24 +136,24 @@ export function HistoryPage({
       </section>
 
       <section className="space-y-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
           Recent Problems ({recentProblems.length})
         </h2>
 
         {recentProblems.length === 0 ? (
-          <p className="text-xs text-slate-400">No problems recorded yet.</p>
+          <p className="text-xs text-zinc-500">No problems recorded yet.</p>
         ) : (
           <div className="space-y-1.5">
             {recentProblems.map((prob) => (
               <div
                 key={prob.id}
-                className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 ${
-                  isDark ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-white'
+                className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${
+                  isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-zinc-200 bg-white'
                 }`}
               >
                 <div className="min-w-0">
                   <p className="text-xs font-medium truncate">{prob.title}</p>
-                  <p className="text-[10px] text-slate-400 truncate">
+                  <p className="text-[10px] text-zinc-400 truncate">
                     {prob.platform}
                     {prob.difficulty ? ` · ${prob.difficulty}` : ''}
                   </p>
@@ -154,7 +163,11 @@ export function HistoryPage({
                   <button
                     type="button"
                     onClick={() => void onLoadProblemIntoNewSession(prob)}
-                    className="rounded border border-slate-700 px-2 py-1 text-[11px] text-sky-400 hover:bg-slate-800"
+                    className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                      isDark
+                        ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                        : 'border-zinc-300 text-zinc-800 hover:bg-zinc-100'
+                    }`}
                   >
                     Open
                   </button>
@@ -164,7 +177,7 @@ export function HistoryPage({
                       target="_blank"
                       rel="noreferrer"
                       title="Open original problem URL"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>

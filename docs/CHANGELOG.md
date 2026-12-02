@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.0.0] — 2026-12-03
+
+### Autonomous Agent Transformation
+- **Monochromatic Antigravity UI (`src/sidepanel/`):** Redesigned Header, Agent conversation view, `agent.md`, Code Workspace, History, and Settings in a unified black, charcoal, grey, and white visual system with minimal navigation (`Agent`, `agent.md`, `Code`, `History`, `Settings`), sticky composer (`Auto` | `Ask` modes + expandable `Options`), expandable `Page & Developer Tools`, live status/activity feed, inline approvals, and structured completion reports.
+- **General-Purpose `agent.md` (`agent.md`, `src/agent/agent-md-parser.ts`, `src/agent/action-validator.ts`):** Removed GUVI-specific assumptions from default origins (`https://*/*`, `http://*/*`), added wildcard origin/subdomain pattern matching, and expanded general web workflow & dynamic inspection policies while keeping GUVI as an optional adapter.
+- **Live Browser Activity Visualization (`src/content/activity-indicator.ts`, `src/browser/tab-controller.ts`):** Added Shadow-DOM-isolated animated viewport border & top pill overlay (`active`, `waiting`, `error`, `completed`) driven by real execution events (`inspecting`, `analyzing`, `clicking`, `typing`, `scrolling`, `navigating`, `verifying`), auto-hiding cleanly on completion or `idle`.
+- **Verification Recovery & Browser Intelligence (`src/agent/execution-engine.ts`, `src/content/browser-controller.ts`, `src/gemini/`):** Added per-task `expectedResult`, `actualResult`, `evidence`, `missingRequirements`, and `recoveryHistory`; separated action execution (`ok`) from observed state change (`verifiedOutcome`); added autonomous verification-failure replanning (`buildVerificationReplanPrompt`), Shadow-DOM-safe `elementFromPoint` obstruction checks, bare `contenteditable` support, and automatic screenshot capture during recovery when permitted.
+- **Automatic Initialization & Provider Probing (`src/background/message-router.ts`, `src/background/service-worker.ts`, `src/sidepanel/hooks/useExtensionState.ts`):** Added `AI_DETECT_PROVIDERS`, live Gemini/auth tab refresh events, and automatic active target tab syncing.
+- **Verification (`task-1124`):** Typecheck (0 errors), ESLint (0 errors), Vitest (`16` files / `62` tests), Security (`8` tests), Playwright Chromium E2E (`4/4` including live viewport indicator verification), `verify:dist` (`21.22 MB`), and Microsoft Edge & Brave unpacked MV3 checks passed.
+
 ## [2.0.0] — 2026-12-02
 
 ### Final Stabilization & Manual Chrome Readiness (`0c6a397`)

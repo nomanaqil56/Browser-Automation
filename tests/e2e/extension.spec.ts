@@ -592,8 +592,8 @@ test('autonomous browser agent plans via Gemini Web tab, executes actions, recov
     await sidePanelPage.getByRole('button', { name: /Save agent\.md/i }).click();
     await expect(sidePanelPage.getByText(/agent\.md saved/i)).toBeVisible();
 
-    // Return to Dashboard, select the Demo Automation App tab, and start autonomous task
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    // Return to Agent view, select the Demo Automation App tab, and start autonomous task
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     await sidePanelPage.getByRole('button', { name: 'Refresh Tabs' }).click();
     const targetTabSelect = sidePanelPage.getByLabel('Target Browser Tab');
     const demoOption = await targetTabSelect.locator('option', { hasText: 'Demo Automation App' }).getAttribute('value');
@@ -606,17 +606,29 @@ test('autonomous browser agent plans via Gemini Web tab, executes actions, recov
       .fill('Fill Full Name with Ada and save the profile');
     await sidePanelPage.getByRole('button', { name: 'Start', exact: true }).click();
 
+    // Verify real-time viewport activity border appears on target page during active execution
+    await expect(targetPage.locator('#__browser_automation_viewport_overlay__')).toBeAttached({
+      timeout: 15000,
+    });
+
     // Wait for recovery + approval gate on Save Profile click
     await expect(sidePanelPage.getByText(/User Approval Required: click/i)).toBeVisible({
       timeout: 20000,
     });
+    await expect(targetPage.locator('#__browser_automation_viewport_overlay__')).toHaveAttribute(
+      'data-status',
+      'waiting'
+    );
 
-    // Explicitly verify Pause -> Resume workflow while waiting / active
+    // Approve action and verify completion + automatic removal of viewport glow overlay
     await sidePanelPage.getByRole('button', { name: 'Approve Action' }).click();
     await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Completed', {
       timeout: 15000,
     });
     await expect(targetPage.locator('#status-msg')).toHaveText('Profile saved for Ada');
+    await expect(targetPage.locator('#__browser_automation_viewport_overlay__')).toHaveCount(0, {
+      timeout: 6000,
+    });
 
     // Verify Pause & Resume on a slow task as well
     await sidePanelPage
@@ -700,7 +712,7 @@ test('preserves live GUVI CodeKata extraction, Monaco Workspace, Ace editor inse
     });
 
     // Read live GUVI problem
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     await sidePanelPage.getByRole('button', { name: 'Read Problem' }).click();
     await expect(sidePanelPage.getByText('1. Odd or Even Sum')).toBeVisible({ timeout: 10000 });
 
@@ -720,7 +732,7 @@ test('preserves live GUVI CodeKata extraction, Monaco Workspace, Ace editor inse
     expect(aceTextAfterInsert).toContain('input().split()');
 
     // Debug & Chat workflow
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     await sidePanelPage.getByRole('button', { name: 'Debug Code' }).click();
     await sidePanelPage
       .getByPlaceholder('Syntax or compiler error message...')
@@ -738,7 +750,7 @@ test('preserves live GUVI CodeKata extraction, Monaco Workspace, Ace editor inse
     await expect(guviPage.locator('.question-container .questionsMarked')).toBeVisible({
       timeout: 15000,
     });
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     await sidePanelPage.getByRole('button', { name: 'Read Problem' }).click();
     await expect(sidePanelPage.getByText('5. Palindrome Check')).toBeVisible({ timeout: 10000 });
   } finally {
@@ -790,7 +802,7 @@ test('honestly detects unauthenticated Gemini tab and supports emergency stop', 
     await sidePanelPage.getByPlaceholder('e.g. qwen2.5-coder-7b-instruct').fill('qwen2.5-coder-7b-instruct');
     await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
 
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     const demoPage = await context.newPage();
     await demoPage.goto(targetAppUrl, { waitUntil: 'domcontentloaded' });
     await sidePanelPage.getByRole('button', { name: 'Refresh Tabs' }).click();
@@ -849,7 +861,7 @@ test('automates Shadow DOM, same-origin iframe, ARIA combobox, ambiguous disambi
     await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
     await expect(sidePanelPage.getByRole('button', { name: 'AI Status: Connected' })).toBeVisible({ timeout: 10000 });
 
-    await sidePanelPage.getByRole('button', { name: 'Dashboard' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
     await sidePanelPage.getByRole('button', { name: 'Refresh Tabs' }).click();
     const targetTabSelect = sidePanelPage.getByLabel('Target Browser Tab');
     const complexOption = await targetTabSelect.locator('option', { hasText: 'Complex DOM App' }).getAttribute('value');

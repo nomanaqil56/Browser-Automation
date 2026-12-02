@@ -1,21 +1,18 @@
-# Browser-Automation
+# Browser-Automation (`v3.0.0`)
 
-**Browser-Automation** is a local-first **Autonomous AI Browser Agent** Chrome Extension (Manifest V3) that understands natural-language objectives, reads `agent.md`, plans multi-step workflows using your existing logged-in **Gemini web session** (`https://gemini.google.com`), controls browser tabs safely, observes results via DOM state inspection, recovers from errors, and persists execution across reloads and service worker restarts.
+**Browser-Automation** is a general-purpose, Antigravity-inspired **Autonomous AI Browser Agent** Chrome Extension (Manifest V3) that understands natural-language objectives, follows [`agent.md`](agent.md), uses your logged-in **Gemini web session** (`https://gemini.google.com`) or optional Local/Cloud AI models, drives real browser tabs safely, displays a live viewport activity border during execution, verifies outcomes before claiming success, and recovers gracefully from failures.
 
 ---
 
 ## Core Capabilities
 
-- **Free Gemini Browser-Session Integration (`gemini.google.com`):** Connects through the normal Gemini website interface using your active Google browser login—no API key or paid Gemini API subscription required. Never extracts cookies, passwords, or auth tokens, and never fakes connection when signed out or blocked.
-- **Primary `agent.md` Instruction System:** Ships with a root [`agent.md`](agent.md) specification and an in-extension **agent.md** editor/uploader defining identity, rules, decomposition standards, origin permissions, AI data-minimization policies, error recovery policies, completion criteria, and immutable safety boundaries.
-- **Autonomous Planning & Continuous Execution Engine:** Implements an asynchronous **Observe → Think → Validate → (Approval / Context Preview) → Act → Verify → Persist → Recover** loop running inside the MV3 background service worker:
-  - Phase A–C task decomposition with topological dependency validation, priority ordering, and completion criteria.
-  - Strict JSON schema + origin/action validation before any action executes (never runs arbitrary AI-generated scripts).
-  - Centralized recovery for missing elements (`ELEMENT_NOT_FOUND`), Gemini timeouts/delays, navigation interruptions, and partial outcomes, plus loop detection and configurable safety limits.
-  - Full **Start**, **Pause**, **Resume**, **Retry**, **Clear Session**, and **Emergency Stop** controls, plus startup reconciliation after service worker suspension.
-- **Semantic Browser Controller:** Locates interactive elements using accessible names, `<label>` associations, ARIA roles, visible text, placeholders, `data-testid`, and DOM hints (`MutationObserver` waits—never brittle fixed-delay polling).
-- **GUVI CodeKata First Integration + Monaco Code Workspace:** Preserves full GUVI CodeKata problem extraction, language detection (`C`, `C++`, `Java`, `Python`, `JavaScript`), locally bundled Monaco Editor workspace, Ace/Monaco/CodeMirror/Textarea adapters, and debugging workflows—while strictly distinguishing practice sessions from restricted/graded assessments and never bypassing clipboard protections or auto-submitting answers.
-- **Optional Local / Cloud AI Fallback:** Also supports local **LM Studio** (`http://127.0.0.1:1234/v1`) and OpenAI-compatible Cloud API providers in **Settings -> AI**.
+- **Monochromatic Antigravity-Inspired Interface (`v3.0.0`):** Conversation-first black, charcoal, grey, and white Side Panel with minimal controls (`Agent`, `agent.md`, `Code`, `History`, `Settings`), live task progress, inline approval gates, structured completion reports, and expandable advanced/developer drawers.
+- **Live Browser Activity Visualization:** Displays a subtle Shadow-DOM-isolated animated glowing border around the active webpage viewport when analyzing, inspecting, clicking, typing, scrolling, navigating, or verifying, clearly distinguishing active, waiting, error, and completed states and fading away automatically when idle or finished.
+- **Free Gemini Browser-Session Integration + Automatic Initialization (`gemini.google.com`):** Automatically detects the active tab, reconciles saved session state, probes available Gemini/Local AI providers, connects through your signed-in Gemini tab without API keys or credential extraction, and offers minimal 1-click recovery prompts when sign-in or origin permissions are required.
+- **General-Purpose `agent.md` Instruction Engine:** Operates across general websites and web applications (research, navigation, multi-tab workflows, data extraction, form interaction, comparison, repetitive workflows, and online dev tools) while keeping GUVI as an optional coding adapter.
+- **Autonomous Execution & Verification Engine:** Runs the full lifecycle (`UNDERSTAND -> PLAN -> OBSERVE -> ANALYZE -> VALIDATE -> EXECUTE -> VERIFY -> RECOVER -> REPLAN -> CONTINUE -> COMPLETE`), tracking expected vs actual results and observed evidence per task and automatically replanning alternative recovery paths when final verification finds unmet criteria.
+- **Semantic Browser Intelligence:** Deep Light DOM, open Shadow DOM, and same-origin `<iframe>` traversal, interactive container disambiguation (`containerHint`), click obstruction detection, bare `contenteditable` handling, ARIA comboboxes, optional visual screenshot capture, and loop/safety guardrails.
+- **Optional Coding & GUVI Page Tools:** Expandable **Page & Developer Tools** and Monaco **Code** workspace preserve problem extraction, explanation, debugging, and Ace/Monaco/CodeMirror insertion with strict assessment protections.
 
 ---
 

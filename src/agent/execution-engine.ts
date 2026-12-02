@@ -17,12 +17,14 @@ import {
   buildFinalVerificationPrompt,
   buildNextActionPrompt,
   buildPlanningPrompt,
+  buildVerificationReplanPrompt,
 } from '@/gemini/gemini-prompts';
 import {
   parseActionFromGeminiResponse,
   parsePlanFromGeminiResponse,
   parseVerificationFromGeminiResponse,
 } from '@/gemini/gemini-response-parser';
+import { extractJsonFromText } from '@/ai/response-parser';
 import { MAX_AGENT_ACTIVITY_LOGS } from '@/shared/constants';
 import { CodePilotError, serializeError } from '@/shared/errors';
 import type {
@@ -41,6 +43,7 @@ import type {
   PendingProviderFallback,
   ProposedAction,
   TabObservationSummary,
+  ViewportActivityIndicatorPayload,
 } from '@/shared/types';
 import {
   appendLocalAgentLog,
@@ -76,6 +79,22 @@ export class AutonomousExecutionEngine {
   private runAbortController: AbortController | null = null;
   private lastRecoveryFeedback: string | undefined;
   private lastFailureActionId = '';
+  private lastVerificationGapSignature = '';
+
+  private async emitViewportActivity(
+    payload: ViewportActivityIndicatorPayload,
+    tabIdOverride?: number | null
+  ): Promise<void> {
+    if (!this.state && typeof tabIdOverride !== 'number') return;
+    const tabId = tabIdOverride ?? this.state?.targetTabId;
+    if (this.state) {
+      this.state = {
+        ...this.state,
+        viewportActivity: payload,
+      };
+    }
+    await this.deps.tabController.setViewportActivity(tabId, payload).catch(() => undefined);
+  }
 
   constructor(deps: ExecutionEngineDeps) {
     this.deps = deps;
@@ -684,6 +703,7 @@ export class AutonomousExecutionEngine {
     const now = Date.now();
     this.lastRecoveryFeedback = undefined;
     this.lastFailureActionId = '';
+    this.lastVerificationGapSignature = '';
     this.runAbortController = new AbortController();
 
     this.state = {
@@ -706,6 +726,7 @@ export class AutonomousExecutionEngine {
       checkpoints: [],
       tabObservations: {},
       retryCounters: {},
+      verificationAttempts: 0,
       totalActionsExecuted: 0,
       totalGeminiRequests: 0,
       lastObservation: null,
@@ -796,6 +817,11 @@ export class AutonomousExecutionEngine {
       // Inspect initial target page observation
       let initialObservation: PageObservation | null = null;
       if (typeof this.state.targetTabId === 'number') {
+        await this.emitViewportActivity({
+          status: 'active',
+          phase: 'inspecting',
+          label: 'Inspecting active browser tab...',
+        });
         await this.logActivity({
           phase: 'inspecting_page',
           level: 'info',
@@ -883,6 +909,7 @@ export class AutonomousExecutionEngine {
       const settings = await loadSettings();
       const limitsCheck = checkExecutionLimits(this.state, settings.agent);
       if (limitsCheck.exceeded) {
+        await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
         this.state = {
           ...this.state,
           status: 'paused',
@@ -939,6 +966,11 @@ export class AutonomousExecutionEngine {
         }
       }
 
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: 'inspecting',
+        label: `Inspecting page for ${nextTask.id}...`,
+      });
       await this.logActivity({
         phase: 'inspecting_page',
         level: 'info',
@@ -1018,6 +1050,11 @@ export class AutonomousExecutionEngine {
       if (this.state.status !== 'running' || this.runAbortController?.signal.aborted) break;
 
       // 2. THINK (consult Gemini / AI provider for next single validated action)
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: 'analyzing',
+        label: `Analyzing next step for ${nextTask.id}...`,
+      });
       await this.logActivity({
         phase: 'connecting_gemini',
         level: 'info',
@@ -1070,10 +1107,21 @@ export class AutonomousExecutionEngine {
 
       // Handle meta-control actions proposed by Gemini
       if (action.type === 'complete_task') {
+        const evidenceList = [...(nextTask.evidence ?? [])];
+        if (observation.url && observation.url !== 'about:blank') {
+          evidenceList.push(`Observed URL: ${observation.url}`);
+        }
+        if (action.resultNote ?? action.rationale) {
+          evidenceList.push(action.resultNote ?? action.rationale);
+        }
         this.state = {
           ...this.state,
           plan: updateTaskInPlan(currentPlan, nextTask.id, {
             status: 'completed',
+            actualResult: action.resultNote ?? action.rationale,
+            evidence: [...new Set(evidenceList)].slice(-6),
+            missingRequirements: [],
+            verificationStatus: 'verified',
             resultSummary: action.resultNote ?? action.rationale,
             completedAt: Date.now(),
           }),
@@ -1098,6 +1146,11 @@ export class AutonomousExecutionEngine {
           blockerReason: action.resultNote ?? action.rationale,
           currentAction: null,
         };
+        await this.emitViewportActivity({
+          status: 'waiting',
+          phase: 'waiting',
+          label: 'Waiting for user input',
+        });
         await this.logActivity({
           phase: 'waiting_approval',
           level: 'warn',
@@ -1131,12 +1184,20 @@ export class AutonomousExecutionEngine {
       }
 
       if (action.type === 'fail_task') {
+        await this.emitViewportActivity({
+          status: 'error',
+          phase: 'error',
+          label: `Task failed: ${(action.resultNote ?? action.rationale).slice(0, 48)}`,
+          autoHideMs: 3200,
+        });
         this.state = {
           ...this.state,
           status: 'failed',
           blockerReason: action.resultNote ?? action.rationale,
           plan: updateTaskInPlan(currentPlan, nextTask.id, {
             status: 'failed',
+            verificationStatus: 'failed',
+            missingRequirements: [action.resultNote ?? action.rationale],
             lastError: action.resultNote ?? action.rationale,
           }),
           currentAction: null,
@@ -1175,6 +1236,7 @@ export class AutonomousExecutionEngine {
         settings.agent.loopRepeatThreshold
       );
       if (loopCheck.detected) {
+        await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
         this.state = {
           ...this.state,
           status: 'paused',
@@ -1196,6 +1258,11 @@ export class AutonomousExecutionEngine {
       // 3. USER APPROVAL GATE IF REQUIRED
       if (decision.requiresApproval) {
         const approvalId = makeId('appr');
+        await this.emitViewportActivity({
+          status: 'waiting',
+          phase: 'waiting',
+          label: `Waiting for approval: ${action.type}`,
+        });
         this.state = {
           ...this.state,
           status: 'waiting_approval',
@@ -1221,6 +1288,7 @@ export class AutonomousExecutionEngine {
 
         const approved = await this.waitForApprovalResolution(approvalId);
         if (!approved) {
+          await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
           if (this.state) {
             this.state = {
               ...this.state,
@@ -1268,6 +1336,30 @@ export class AutonomousExecutionEngine {
       };
       await this.persistState();
 
+      const activityPhase =
+        action.type === 'click'
+          ? 'clicking'
+          : action.type === 'type'
+            ? 'typing'
+            : action.type === 'scroll'
+              ? 'scrolling'
+              : action.type === 'navigate' || action.type === 'open_tab'
+                ? 'navigating'
+                : action.type === 'read_page' || action.type === 'inspect_elements'
+                  ? 'inspecting'
+                  : 'executing';
+      const targetHint =
+        action.target?.accessibleName ??
+        action.target?.label ??
+        action.target?.text ??
+        action.url ??
+        action.type;
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: activityPhase,
+        label: `${action.type}: ${String(targetHint).slice(0, 42)}`,
+      });
+
       await this.logActivity({
         phase: 'executing_action',
         level: 'info',
@@ -1286,6 +1378,11 @@ export class AutonomousExecutionEngine {
       });
 
       // 5. VERIFY & RECORD
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: 'verifying',
+        label: `Verifying ${action.type} result...`,
+      });
       await this.recordActionOutcome(action, execResult, settings, checkpoint.checkpointId);
     }
   }
@@ -1319,6 +1416,7 @@ export class AutonomousExecutionEngine {
         : cp
     );
 
+    const previousTargetTabId = this.state.targetTabId;
     const resData =
       result.data && typeof result.data === 'object'
         ? (result.data as { newTargetTabId?: number | null })
@@ -1328,14 +1426,54 @@ export class AutonomousExecutionEngine {
         ? resData.newTargetTabId ?? null
         : this.state.targetTabId;
 
+    if (
+      typeof previousTargetTabId === 'number' &&
+      previousTargetTabId !== nextTargetTabId
+    ) {
+      await this.deps.tabController
+        .setViewportActivity(previousTargetTabId, { status: 'idle', phase: 'idle', label: '' })
+        .catch(() => undefined);
+    }
+
+    const updatedPlan = this.state.plan
+      ? (() => {
+          const existingTask = this.state.plan.tasks.find((t) => t.id === action.taskId);
+          if (!existingTask) return this.state.plan;
+          const nextEvidence = [
+            ...(existingTask.evidence ?? []),
+            ...(result.evidence ?? []),
+            `${action.type}: ${result.summary}`,
+          ];
+          return updateTaskInPlan(this.state.plan, action.taskId, {
+            expectedResult: existingTask.expectedResult ?? action.expectedOutcome,
+            actualResult: result.summary,
+            evidence: [...new Set(nextEvidence)].slice(-8),
+            verificationStatus: result.verifiedOutcome ? 'verified' : existingTask.verificationStatus ?? 'unverified',
+          });
+        })()
+      : null;
+
+    if (
+      ['click', 'type', 'select_option'].includes(action.type) &&
+      result.ok &&
+      !result.stateChanged &&
+      !result.verifiedOutcome
+    ) {
+      this.lastRecoveryFeedback =
+        `POST-ACTION VERIFICATION NOTE: "${action.type}" ran (${result.summary}) without an immediate observable DOM/URL change. ` +
+        'Inspect the updated page carefully or try scrolling/waiting/an alternative control before calling complete_task.';
+    }
+
     this.state = {
       ...this.state,
       targetTabId: nextTargetTabId,
+      plan: updatedPlan,
       actionHistory: [...this.state.actionHistory, historyEntry].slice(-100),
       checkpoints: updatedCheckpoints,
       totalActionsExecuted: this.state.totalActionsExecuted + 1,
       retryCounters: nextRetries,
       lastSuccessfulAction: result.ok ? result : this.state.lastSuccessfulAction,
+      lastScreenshotDataUrl: result.screenshotDataUrl ?? this.state.lastScreenshotDataUrl,
       currentAction: null,
       updatedAt: Date.now(),
     };
@@ -1369,6 +1507,11 @@ export class AutonomousExecutionEngine {
       }
     }
 
+    await this.emitViewportActivity({
+      status: 'active',
+      phase: 'verifying',
+      label: 'Verifying final objective completion...',
+    });
     await this.logActivity({
       phase: 'verifying_result',
       level: 'info',
@@ -1384,11 +1527,15 @@ export class AutonomousExecutionEngine {
       plan: activePlan,
       observation: finalObservation,
       instructions: this.state.parsedInstructions,
+      recoveryHistory: this.state.recoveryNotes,
     });
 
     let completed: boolean;
     let summary: string;
     let remainingGaps: string[];
+    let expectedResults: string[] = [];
+    let actualResults: string[] = [];
+    let evidence: string[] = [];
 
     try {
       const verifyRaw = await this.requestReasoning({
@@ -1403,6 +1550,111 @@ export class AutonomousExecutionEngine {
       completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
       summary = parsed.summary;
       remainingGaps = parsed.remainingGaps;
+      expectedResults =
+        parsed.expectedResults.length > 0
+          ? parsed.expectedResults
+          : latestPlan.completionConditions.length > 0
+            ? latestPlan.completionConditions
+            : latestPlan.tasks.map((t) => t.expectedResult ?? t.completionCriteria);
+      actualResults =
+        parsed.actualResults.length > 0
+          ? parsed.actualResults
+          : latestPlan.tasks.map((t) => t.actualResult ?? t.resultSummary ?? t.status);
+      evidence =
+        parsed.evidence.length > 0
+          ? parsed.evidence
+          : latestPlan.tasks.flatMap((t) => t.evidence ?? []).slice(-8);
+
+      // Autonomous verification-failure recovery & replanning cycle when genuine gaps remain
+      const gapSig = remainingGaps.join('||').toLowerCase();
+      const verificationAttempts = this.state?.verificationAttempts ?? 0;
+      const limitsCheck = this.state ? checkExecutionLimits(this.state, settings.agent) : { exceeded: true };
+
+      if (
+        !completed &&
+        remainingGaps.length > 0 &&
+        verificationAttempts < 2 &&
+        gapSig !== this.lastVerificationGapSignature &&
+        !limitsCheck.exceeded &&
+        !this.runAbortController?.signal.aborted &&
+        this.state
+      ) {
+        this.lastVerificationGapSignature = gapSig;
+        await this.emitViewportActivity({
+          status: 'error',
+          phase: 'error',
+          label: 'Verification incomplete — replanning...',
+        });
+        this.state = {
+          ...this.state,
+          status: 'recovering',
+          verificationAttempts: verificationAttempts + 1,
+          recoveryNotes: [
+            ...this.state.recoveryNotes,
+            `Verification cycle ${verificationAttempts + 1} detected missing criteria: ${remainingGaps.join('; ')}`,
+          ].slice(-20),
+        };
+        await this.logActivity({
+          phase: 'recovering',
+          level: 'warn',
+          title: 'Verification failed — determining alternative approach',
+          detail: remainingGaps.join('; '),
+          settings,
+        });
+
+        const replanPrompt = buildVerificationReplanPrompt({
+          objective: this.state.objective,
+          plan: latestPlan,
+          remainingGaps,
+          failureSummary: summary,
+          observation: finalObservation,
+          instructions: this.state.parsedInstructions,
+        });
+
+        try {
+          const replanRaw = await this.requestReasoning({
+            prompt: replanPrompt,
+            settings,
+            instructions: this.state.parsedInstructions,
+            originForPreview: finalObservation?.origin || 'about:blank',
+            dataSummary: ['Verification recovery replan check'],
+          });
+          const replanObj = extractJsonFromText(replanRaw) as
+            | { blocked?: boolean; reason?: string; tasks?: Array<Record<string, unknown>> }
+            | null;
+
+          if (replanObj && !replanObj.blocked && Array.isArray(replanObj.tasks) && replanObj.tasks.length > 0 && this.state) {
+            const recoveredPlan = replaceRemainingTasks(latestPlan, replanObj.tasks as Array<{
+              id?: string;
+              description: string;
+              priority?: 'high' | 'medium' | 'low';
+              dependencies?: string[];
+              completionCriteria?: string;
+            }>);
+            this.lastRecoveryFeedback =
+              `VERIFICATION RECOVERY: Previous verification reported gaps: ${remainingGaps.join('; ')}. Execute the corrective tasks using an alternative strategy and verify again.`;
+            this.state = {
+              ...this.state,
+              status: 'running',
+              plan: recoveredPlan,
+            };
+            await this.logActivity({
+              phase: 'planning',
+              level: 'info',
+              title: `Replanned ${replanObj.tasks.length} corrective task(s) after verification`,
+              detail: remainingGaps.join('; '),
+              settings,
+            });
+            await this.runLoop();
+            return;
+          }
+          if (replanObj?.blocked && replanObj.reason) {
+            remainingGaps = [replanObj.reason, ...remainingGaps];
+          }
+        } catch {
+          // Fall through cleanly to honest paused verification state if replan itself errors
+        }
+      }
     } catch (err) {
       const serialized = serializeError(err, 'AI');
       completed = false;
@@ -1421,7 +1673,11 @@ export class AutonomousExecutionEngine {
       finalVerification: {
         objectiveCompleted: completed,
         summary,
+        expectedResults,
+        actualResults,
+        evidence,
         remainingGaps,
+        recoveryHistory: this.state.recoveryNotes,
         verifiedAt: Date.now(),
       },
       blockerReason: completed ? undefined : summary,
@@ -1432,6 +1688,17 @@ export class AutonomousExecutionEngine {
       currentTaskId: null,
       currentAction: null,
     };
+
+    await this.emitViewportActivity(
+      completed
+        ? {
+            status: 'completed',
+            phase: 'completed',
+            label: 'Objective verified complete',
+            autoHideMs: 1800,
+          }
+        : { status: 'error', phase: 'error', label: 'Verification requires review', autoHideMs: 3200 }
+    );
 
     await this.logActivity({
       phase: completed ? 'completed' : 'recovering',
@@ -1458,11 +1725,21 @@ export class AutonomousExecutionEngine {
     });
 
     if (recovery.kind === 'cancelled') {
+      await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
       if (this.state.status !== 'stopped') {
         this.state = { ...this.state, status: 'paused', currentAction: null };
         await this.persistState();
       }
       return;
+    }
+
+    let capturedScreenshot: string | undefined;
+    if (
+      recovery.kind === 'element_not_found' &&
+      settings.agent.enableScreenshots &&
+      typeof this.state.targetTabId === 'number'
+    ) {
+      capturedScreenshot = await this.deps.tabController.captureScreenshot(this.state.targetTabId);
     }
 
     let permissionUrl = this.state.permissionRequiredUrl;
@@ -1481,10 +1758,16 @@ export class AutonomousExecutionEngine {
       ...this.state,
       permissionRequiredUrl: permissionUrl,
       retryCounters: nextRetries,
+      lastScreenshotDataUrl: capturedScreenshot ?? this.state.lastScreenshotDataUrl,
       recoveryNotes: [...this.state.recoveryNotes, recovery.userMessage].slice(-20),
     };
 
     if (recovery.recoverable && !recovery.shouldEscalateToUser && this.state.plan) {
+      await this.emitViewportActivity({
+        status: 'error',
+        phase: 'error',
+        label: `Recovering (${currentAttempts}): ${recovery.userMessage.slice(0, 42)}`,
+      });
       const currentTaskObj = this.state.currentTaskId
         ? this.state.plan.tasks.find((t) => t.id === this.state?.currentTaskId)
         : undefined;
@@ -1495,6 +1778,7 @@ export class AutonomousExecutionEngine {
           this.state.currentTaskId && currentTaskObj
             ? updateTaskInPlan(this.state.plan, this.state.currentTaskId, {
                 lastError: recovery.userMessage,
+                recoveryHistory: [...(currentTaskObj.recoveryHistory ?? []), recovery.userMessage].slice(-10),
                 retryPolicy: {
                   ...currentTaskObj.retryPolicy,
                   attempts: currentAttempts,
@@ -1530,6 +1814,16 @@ export class AutonomousExecutionEngine {
     }
 
     // Escalate genuine blocker or exhausted retries to user
+    await this.emitViewportActivity({
+      status: 'error',
+      phase: 'error',
+      label: recovery.userMessage.slice(0, 56),
+      autoHideMs: 3200,
+    });
+    const currentTaskForEsc =
+      this.state.plan && this.state.currentTaskId
+        ? this.state.plan.tasks.find((t) => t.id === this.state?.currentTaskId)
+        : undefined;
     this.state = {
       ...this.state,
       status: 'paused',
@@ -1540,6 +1834,12 @@ export class AutonomousExecutionEngine {
           ? updateTaskInPlan(this.state.plan, this.state.currentTaskId, {
               status: 'blocked',
               lastError: recovery.userMessage,
+              verificationStatus: 'failed',
+              missingRequirements: [recovery.userMessage],
+              recoveryHistory: [
+                ...(currentTaskForEsc?.recoveryHistory ?? []),
+                recovery.userMessage,
+              ].slice(-10),
             })
           : this.state.plan,
     };
@@ -1559,6 +1859,7 @@ export class AutonomousExecutionEngine {
     this.runAbortController?.abort(new DOMException('Paused by user', 'AbortError'));
     void this.deps.geminiBridge.cancelPrompt(this.state.geminiTabId).catch(() => undefined);
     this.scheduleKeepalive(false);
+    await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
     this.state = {
       ...this.state,
       status: 'paused',
@@ -1679,6 +1980,7 @@ export class AutonomousExecutionEngine {
     }
     if (!this.state) return null;
 
+    await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
     const settings = await loadSettings();
     this.state = {
       ...this.state,

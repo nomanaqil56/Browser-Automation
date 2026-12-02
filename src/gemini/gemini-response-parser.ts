@@ -6,6 +6,9 @@ import { validateExecutionPlan, validateProposedAction } from '@/shared/validato
 export interface ObjectiveVerificationResult {
   objectiveCompleted: boolean;
   summary: string;
+  expectedResults: string[];
+  actualResults: string[];
+  evidence: string[];
   remainingGaps: string[];
 }
 
@@ -46,12 +49,17 @@ export function parseVerificationFromGeminiResponse(rawText: string): ObjectiveV
         : objectiveCompleted
           ? 'Objective verified complete.'
           : 'Objective appears incomplete.';
-    const remainingGaps = Array.isArray(obj.remainingGaps)
-      ? obj.remainingGaps.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
-      : [];
+    const toStringList = (val: unknown) =>
+      Array.isArray(val)
+        ? val.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+    const remainingGaps = toStringList(obj.remainingGaps);
     return {
       objectiveCompleted,
       summary,
+      expectedResults: toStringList(obj.expectedResults),
+      actualResults: toStringList(obj.actualResults),
+      evidence: toStringList(obj.evidence),
       remainingGaps,
     };
   }

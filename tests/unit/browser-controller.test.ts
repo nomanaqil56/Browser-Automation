@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { vi, describe, expect, it } from 'vitest';
 import { GenericCodingAdapter } from '@/adapters/generic/generic-adapter';
 import { detectGuviWorkflowSafety } from '@/adapters/guvi/guvi-workflow';
+import { VIEWPORT_OVERLAY_ID, ViewportActivityIndicator } from '@/content/activity-indicator';
 import {
   buildPageObservation,
   collectInteractiveElements,
   executeDomAction,
   findElementByLocator,
 } from '@/content/browser-controller';
+import { createContentController } from '@/content/content-script';
 import { EditorDetector } from '@/content/editor-detector';
 
 describe('Browser Controller & GUVI Workflow Safety', () => {
@@ -366,5 +368,100 @@ describe('Browser Controller & GUVI Workflow Safety', () => {
     });
     expect(comboRes.ok).toBe(true);
     expect(comboBtn.textContent).toBe('High');
+  });
+
+  it('distinguishes click execution from observed DOM state change, supports bare contenteditable, and manages live viewport activity indicator cleanly', async () => {
+    const doc = new DOMParser().parseFromString(
+      `<!doctype html>
+      <html>
+        <head><title>Verification & Indicator Test</title></head>
+        <body>
+          <button id="noop-btn" type="button">No Op Button</button>
+          <div id="bare-ce" contenteditable="" role="textbox" aria-label="Notes Box">Initial</div>
+        </body>
+      </html>`,
+      'text/html'
+    );
+
+    const adapter = new GenericCodingAdapter();
+    const editorDetector = new EditorDetector();
+
+    // Clicking button with no DOM or URL mutation: ok=true (dispatched) but verifiedOutcome=false (unchanged)
+    const noopClick = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/test',
+      tabId: 7,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-noop',
+        taskId: 't-noop',
+        type: 'click',
+        target: { text: 'No Op Button' },
+        rationale: 'Click test button',
+        expectedOutcome: 'Panel updates',
+      },
+    });
+    expect(noopClick.ok).toBe(true);
+    expect(noopClick.stateChanged).toBe(false);
+    expect(noopClick.verifiedOutcome).toBe(false);
+
+    // Bare contenteditable="" without explicit "true" accepts text cleanly
+    const ceRes = await executeDomAction({
+      doc,
+      url: 'http://127.0.0.1/test',
+      tabId: 7,
+      adapter,
+      editorDetector,
+      action: {
+        actionId: 'a-ce',
+        taskId: 't-ce',
+        type: 'type',
+        target: { accessibleName: 'Notes Box' },
+        text: 'Updated Notes',
+        rationale: 'Fill rich notes box',
+        expectedOutcome: 'Box holds Updated Notes',
+      },
+    });
+    expect(ceRes.ok).toBe(true);
+    expect(doc.querySelector('#bare-ce')?.textContent).toBe('Updated Notes');
+
+    // Viewport activity indicator lifecycle via content script message & direct controller
+    const contentCtrl = createContentController(doc, 'http://127.0.0.1/test');
+    const activeRes = await contentCtrl.handleMessage({
+      type: 'BROWSER_ACTIVITY_INDICATOR',
+      payload: { status: 'active', phase: 'clicking', label: 'Clicking Save' },
+    });
+    expect(activeRes.ok).toBe(true);
+
+    const overlay = doc.getElementById(VIEWPORT_OVERLAY_ID);
+    expect(overlay).not.toBeNull();
+    expect(overlay?.getAttribute('data-status')).toBe('active');
+    expect(overlay?.shadowRoot?.querySelector('.ba-label')?.textContent).toBe('Clicking Save');
+
+    // Overlay must never pollute interactive element extraction or visible summary
+    const obs = buildPageObservation({ doc, url: 'http://127.0.0.1/test', tabId: 7, adapter, editorDetector });
+    expect(obs.visibleTextSummary).not.toContain('Clicking Save');
+
+    // Transition to waiting, error, idle -> disappears immediately on idle
+    await contentCtrl.handleMessage({
+      type: 'BROWSER_ACTIVITY_INDICATOR',
+      payload: { status: 'waiting', phase: 'waiting', label: 'Waiting approval' },
+    });
+    expect(doc.getElementById(VIEWPORT_OVERLAY_ID)?.getAttribute('data-status')).toBe('waiting');
+
+    await contentCtrl.handleMessage({
+      type: 'BROWSER_ACTIVITY_INDICATOR',
+      payload: { status: 'idle', phase: 'idle', label: '' },
+    });
+    expect(doc.getElementById(VIEWPORT_OVERLAY_ID)).toBeNull();
+
+    // Completed state auto-removes after short autoHideMs
+    const indicator = new ViewportActivityIndicator(doc);
+    indicator.update({ status: 'completed', phase: 'completed', label: 'Done!', autoHideMs: 40 });
+    expect(doc.getElementById(VIEWPORT_OVERLAY_ID)?.getAttribute('data-status')).toBe('completed');
+    await vi.waitFor(() => {
+      expect(doc.getElementById(VIEWPORT_OVERLAY_ID)).toBeNull();
+    }, { timeout: 1000 });
   });
 });

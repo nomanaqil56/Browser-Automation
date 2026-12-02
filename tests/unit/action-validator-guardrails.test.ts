@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateActionPolicy } from '@/agent/action-validator';
+import { matchesOriginPattern, validateActionPolicy } from '@/agent/action-validator';
 import { DEFAULT_AGENT_MD, parseAgentMarkdown } from '@/agent/agent-md-parser';
 import { buildRecoveryPlan } from '@/agent/recovery-engine';
 import { checkExecutionLimits, computeActionFingerprint, detectActionLoop } from '@/agent/safety-guardrails';
@@ -179,5 +179,13 @@ describe('Action Validator, Safety Guardrails & Error Recovery', () => {
     });
     expect(authErr.recoverable).toBe(false);
     expect(authErr.shouldEscalateToUser).toBe(true);
+  });
+
+  it('matches scheme wildcards, subdomain wildcards, and exact origin prefixes accurately', () => {
+    expect(matchesOriginPattern('https://en.wikipedia.org/wiki/AI', 'https://*/*')).toBe(true);
+    expect(matchesOriginPattern('http://localhost:3000/app', 'https://*/*')).toBe(false);
+    expect(matchesOriginPattern('http://localhost:3000/app', 'http://*/*')).toBe(true);
+    expect(matchesOriginPattern('https://docs.python.org/3/', 'https://*.python.org/*')).toBe(true);
+    expect(matchesOriginPattern('https://evilpython.org/', 'https://*.python.org/*')).toBe(false);
   });
 });

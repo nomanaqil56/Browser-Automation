@@ -47,6 +47,7 @@ export function querySelectorAllDeep(
       return;
     }
     for (const el of matched) {
+      if (el.hasAttribute('data-browser-automation-overlay')) continue;
       if (!seen.has(el)) {
         seen.add(el);
         results.push(el);
@@ -56,6 +57,7 @@ export function querySelectorAllDeep(
     // Recurse into open Shadow DOM hosts and same-origin iframes within this root
     const allElements = root.querySelectorAll('*');
     for (const host of allElements) {
+      if (host.hasAttribute('data-browser-automation-overlay')) continue;
       if (host.shadowRoot) {
         collectFromRoot(host.shadowRoot, depth + 1);
       }
@@ -228,7 +230,10 @@ function getImplicitRole(el: HTMLElement): string {
     if (type === 'radio') return 'radio';
     return 'textbox';
   }
-  if (el.getAttribute('contenteditable') === 'true') return 'textbox';
+  if (el.hasAttribute('contenteditable')) {
+    const val = el.getAttribute('contenteditable');
+    if (val === '' || val === 'true' || val === 'plaintext-only') return 'textbox';
+  }
   return tag;
 }
 
@@ -253,13 +258,21 @@ export function collectInteractiveElements(
     'input',
     'select',
     'textarea',
+    'summary',
     '[role="button"]',
     '[role="link"]',
     '[role="textbox"]',
+    '[role="searchbox"]',
     '[role="combobox"]',
+    '[role="spinbutton"]',
+    '[role="switch"]',
+    '[role="checkbox"]',
+    '[role="radio"]',
     '[role="tab"]',
     '[role="menuitem"]',
     '[contenteditable="true"]',
+    '[contenteditable=""]',
+    '[contenteditable="plaintext-only"]',
   ].join(', ');
 
   const results: InteractiveElementDescriptor[] = [];
@@ -295,6 +308,14 @@ export function collectInteractiveElements(
         : rawEl.hasAttribute('readonly') || rawEl.getAttribute('aria-readonly') === 'true';
 
     const containerContext = getContainerContext(rawEl);
+    const expandedAttr = rawEl.getAttribute('aria-expanded');
+    const baseText = (rawEl.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const annotatedText =
+      expandedAttr === 'true'
+        ? `${baseText} [expanded]`.trim()
+        : expandedAttr === 'false'
+          ? `${baseText} [collapsed]`.trim()
+          : baseText;
     let currentVal: string | undefined;
     if (
       (tag === 'input' && inputType !== 'file') ||
@@ -313,7 +334,7 @@ export function collectInteractiveElements(
       role: getImplicitRole(rawEl),
       accessibleName: getAccessibleName(ownerDoc, rawEl),
       label: getLabelText(ownerDoc, rawEl),
-      text: (rawEl.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 100),
+      text: annotatedText,
       placeholder: rawEl.getAttribute('placeholder')?.trim() ?? '',
       inputType,
       disabled,
@@ -441,7 +462,7 @@ export function findElementMatches(doc: Document, target: ElementLocator): Eleme
   const poolSelector =
     target.role === 'label'
       ? 'label'
-      : 'a, button, input, select, textarea, [role], [contenteditable="true"], summary, [tabindex]';
+      : 'a, button, input, select, textarea, [role], [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], summary, [tabindex]';
   const semanticPool = querySelectorAllDeep(doc, poolSelector);
   const scored: ElementMatchCandidate[] = [];
 
@@ -530,7 +551,7 @@ function extractVisibleTextSummary(doc: Document, maxLen = 2500): string {
     const el = node as Element;
     const tag = el.tagName.toLowerCase();
     if (['script', 'style', 'noscript', 'svg'].includes(tag)) return;
-    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('data-browser-automation-overlay')) return;
 
     if (el.shadowRoot) {
       for (const child of el.shadowRoot.childNodes) {
@@ -883,24 +904,60 @@ export async function executeDomAction(params: {
       }
 
       el.scrollIntoView?.({ block: 'center' });
+      const win = getOwnerDocument(el).defaultView ?? window;
+      const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+      const searchRoot = getSearchRoot(el);
+      const rootWithPoint = searchRoot as unknown as {
+        elementFromPoint?: (x: number, y: number) => Element | null;
+      };
+      if (!isJsdom && typeof rootWithPoint.elementFromPoint === 'function') {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && rect.bottom >= 0 && rect.top <= win.innerHeight) {
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const hit = rootWithPoint.elementFromPoint(cx, cy);
+          if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+            throw new CodePilotError(
+              'BROWSER',
+              'ELEMENT_NOT_INTERACTABLE',
+              `Target "${getAccessibleName(getOwnerDocument(el), el) || el.tagName.toLowerCase()}" is obscured by another element (<${hit.tagName.toLowerCase()}>).`
+            );
+          }
+        }
+      }
       el.focus();
       el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
       el.click();
 
-      const domMutated = await waitForShortDomReaction(doc, 450);
+      const domMutated = await waitForShortDomReaction(doc, 550);
       const afterObs = buildPageObservation({ doc, url: doc.location?.href ?? url, tabId, adapter, editorDetector });
       const afterUrl = afterObs.url;
-      const stateChanged =
-        domMutated || afterUrl !== beforeUrl || afterObs.domSignature !== beforeObs.domSignature;
+      const domChanged = afterObs.domSignature !== beforeObs.domSignature;
+      const urlChanged = afterUrl !== beforeUrl;
+      const stateChanged = domMutated || urlChanged || domChanged;
+
+      const evidence: string[] = [];
+      if (urlChanged) evidence.push(`URL changed: ${beforeUrl} -> ${afterUrl}`);
+      if (domChanged || domMutated) evidence.push('Page DOM updated after click');
+      if (afterObs.alertsOrErrors.length > 0) {
+        evidence.push(`Alerts visible: ${afterObs.alertsOrErrors.slice(0, 2).join(' | ')}`);
+      }
+      if (evidence.length === 0) {
+        evidence.push('Click dispatched; no immediate DOM or URL change detected');
+      }
 
       const elTag = el.tagName.toLowerCase();
       return {
         ok: true,
         actionType: 'click',
-        summary: `Clicked "${getAccessibleName(getOwnerDocument(el), el) || elTag}".`,
-        verifiedOutcome: stateChanged || elTag === 'button' || elTag === 'a',
+        summary: stateChanged
+          ? `Clicked "${getAccessibleName(getOwnerDocument(el), el) || elTag}" and observed page update.`
+          : `Clicked "${getAccessibleName(getOwnerDocument(el), el) || elTag}" (no immediate DOM/URL change observed).`,
+        verifiedOutcome: stateChanged,
         stateChanged,
+        partialSuccess: !stateChanged,
+        evidence,
         data: afterObs,
         beforeUrl,
         afterUrl,
@@ -952,7 +1009,10 @@ export async function executeDomAction(params: {
         const inputEl = el as HTMLInputElement | HTMLTextAreaElement;
         setNativeInputValue(inputEl, action.text);
         verified = inputEl.value === action.text;
-      } else if (el.getAttribute('contenteditable') === 'true') {
+      } else if (
+        el.hasAttribute('contenteditable') &&
+        el.getAttribute('contenteditable') !== 'false'
+      ) {
         el.textContent = action.text;
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -977,6 +1037,11 @@ export async function executeDomAction(params: {
         verifiedOutcome: verified,
         stateChanged: verified,
         partialSuccess: !verified,
+        evidence: [
+          verified
+            ? `Field value confirmed (${action.text.length} chars)`
+            : 'Field value did not reflect typed text after dispatch',
+        ],
         data: afterObs,
         beforeUrl,
         afterUrl: afterObs.url,

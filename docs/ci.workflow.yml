@@ -38,7 +38,7 @@ jobs:
 
       - name: Static security hygiene scan
         run: |
-          if grep -rnE "eval\(|new Function" src/; then
+          if grep -rnE "(^|[^A-Za-z0-9_])eval\(|new[[:space:]]+Function" src/; then
             echo "Disallowed dynamic script execution primitive found in src/"
             exit 1
           fi

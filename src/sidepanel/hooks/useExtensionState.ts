@@ -21,6 +21,7 @@ import type {
   InsertCodeResult,
   MessageResponse,
   PageContextSnapshot,
+  ProviderAvailabilityInfo,
   SolutionResponse,
   SupportedLanguage,
 } from '@/shared/types';
@@ -75,6 +76,9 @@ export function useExtensionState() {
     lastCheckedAt: null,
   });
   const [geminiStatus, setGeminiStatus] = useState<GeminiTabStatus | null>(null);
+  const [providerAvailability, setProviderAvailability] = useState<ProviderAvailabilityInfo | null>(
+    null
+  );
   const [browserTabs, setBrowserTabs] = useState<BrowserTabInfo[]>([]);
   const [selectedTargetTabId, setSelectedTargetTabId] = useState<number | null>(null);
   const [agentState, setAgentState] = useState<AutonomousSessionState | null>(null);
@@ -97,6 +101,11 @@ export function useExtensionState() {
 
   const activeRequestIdRef = useRef<string | null>(null);
   const activePortRef = useRef<chrome.runtime.Port | null>(null);
+  const agentStatusRef = useRef<AutonomousSessionState['status'] | null>(null);
+
+  useEffect(() => {
+    agentStatusRef.current = agentState?.status ?? null;
+  }, [agentState?.status]);
 
   const syncThemeClass = useCallback((theme: 'dark' | 'light') => {
     if (typeof document !== 'undefined') {
@@ -126,6 +135,20 @@ export function useExtensionState() {
       const status = await sendRuntimeMessage<GeminiTabStatus>({ type: 'GEMINI_CHECK_STATUS' });
       setGeminiStatus(status);
       return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const detectProviders = useCallback(async () => {
+    try {
+      const info = await sendRuntimeMessage<ProviderAvailabilityInfo>({
+        type: 'AI_DETECT_PROVIDERS',
+      });
+      if (info) {
+        setProviderAvailability(info);
+      }
+      return info ?? null;
     } catch {
       return null;
     }
@@ -318,6 +341,7 @@ export function useExtensionState() {
           refreshPageContext(false),
           testConnection(loadedSettings),
           refreshGeminiStatus(),
+          detectProviders(),
           refreshBrowserTabs(),
           refreshAgentState(),
         ]);
@@ -364,6 +388,28 @@ export function useExtensionState() {
       if (msg.type === 'PROBLEM_DETECTED' && msg.payload) {
         if (msg.payload.tabUpdated || msg.payload.tabActivated) {
           void refreshBrowserTabs();
+          if (msg.payload.isGeminiOrAuth) {
+            void refreshGeminiStatus();
+            void detectProviders();
+            void testConnection();
+            return;
+          }
+          const currentStatus = agentStatusRef.current;
+          const isAgentActive =
+            currentStatus === 'running' ||
+            currentStatus === 'planning' ||
+            currentStatus === 'recovering';
+          if (
+            msg.payload.tabActivated &&
+            typeof msg.payload.tabId === 'number' &&
+            !isAgentActive
+          ) {
+            setSelectedTargetTabId(msg.payload.tabId);
+            if (settings.general.autoDetectOnNavigation) {
+              void refreshPageContext(false, msg.payload.tabId);
+            }
+            return;
+          }
           if (settings.general.autoDetectOnNavigation) {
             void refreshPageContext(false);
           }
@@ -386,7 +432,15 @@ export function useExtensionState() {
     };
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [refreshBrowserTabs, refreshPageContext, settings.general.autoDetectOnNavigation, settings.general.defaultLanguage]);
+  }, [
+    detectProviders,
+    refreshBrowserTabs,
+    refreshGeminiStatus,
+    refreshPageContext,
+    settings.general.autoDetectOnNavigation,
+    settings.general.defaultLanguage,
+    testConnection,
+  ]);
 
   const updateSettingsAndSave = useCallback(
     async (next: ExtensionSettings, retestAi = false) => {
@@ -401,6 +455,30 @@ export function useExtensionState() {
       return saved;
     },
     [syncThemeClass, testConnection]
+  );
+
+  const switchToLocalProvider = useCallback(
+    async (preferredModel?: string) => {
+      const targetModel =
+        preferredModel ||
+        providerAvailability?.localModels?.[0]?.id ||
+        settings.ai.local.model;
+      const next: ExtensionSettings = {
+        ...settings,
+        ai: {
+          ...settings.ai,
+          mode: 'local',
+          local: {
+            ...settings.ai.local,
+            endpoint: providerAvailability?.localEndpoint || settings.ai.local.endpoint,
+            model: targetModel,
+          },
+        },
+      };
+      await updateSettingsAndSave(next, true);
+      await detectProviders();
+    },
+    [detectProviders, providerAvailability, settings, updateSettingsAndSave]
   );
 
   // === AUTONOMOUS AGENT & GEMINI CONTROLS ===
@@ -911,6 +989,7 @@ export function useExtensionState() {
     settings,
     connectionStatus,
     geminiStatus,
+    providerAvailability,
     browserTabs,
     selectedTargetTabId,
     setSelectedTargetTabId,
@@ -933,6 +1012,8 @@ export function useExtensionState() {
     refreshPageContext,
     refreshBrowserTabs,
     refreshGeminiStatus,
+    detectProviders,
+    switchToLocalProvider,
     refreshAgentState,
     openGeminiTab,
     startAgentTask,

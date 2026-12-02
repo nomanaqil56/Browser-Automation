@@ -32,6 +32,7 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'AI_CANCEL',
   'AI_TEST_CONNECTION',
   'AI_LIST_MODELS',
+  'AI_DETECT_PROVIDERS',
   'CONNECTION_STATUS',
   'GET_PAGE_CONTEXT',
   'INJECT_CONTENT_SCRIPT',
@@ -45,6 +46,7 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'BROWSER_OBSERVE_PAGE',
   'BROWSER_EXECUTE_ACTION',
   'BROWSER_LIST_TABS',
+  'BROWSER_ACTIVITY_INDICATOR',
   'AGENT_START_TASK',
   'AGENT_PAUSE',
   'AGENT_RESUME',
@@ -562,6 +564,10 @@ export function validateExecutionPlan(raw: unknown, fallbackObjective = ''): Exe
       typeof item.completionCriteria === 'string' && item.completionCriteria.trim()
         ? item.completionCriteria.trim()
         : `Task "${description}" verified complete`;
+    const expectedResult =
+      typeof item.expectedResult === 'string' && item.expectedResult.trim()
+        ? item.expectedResult.trim()
+        : completionCriteria;
     const rawRetry = (
       typeof item.retryPolicy === 'object' && item.retryPolicy !== null ? item.retryPolicy : {}
     ) as Record<string, unknown>;
@@ -574,6 +580,8 @@ export function validateExecutionPlan(raw: unknown, fallbackObjective = ''): Exe
       status,
       executionMethod,
       completionCriteria,
+      expectedResult,
+      verificationStatus: status === 'completed' ? ('verified' as const) : ('unverified' as const),
       retryPolicy: {
         maxRetries:
           typeof rawRetry.maxRetries === 'number' && rawRetry.maxRetries >= 0

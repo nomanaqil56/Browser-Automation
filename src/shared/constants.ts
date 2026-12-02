@@ -7,8 +7,8 @@ import type {
 } from './types';
 
 export const APP_NAME = 'Browser-Automation';
-export const APP_SUBTITLE = 'Autonomous AI Browser Agent';
-export const APP_VERSION = '2.0.0';
+export const APP_SUBTITLE = 'Autonomous Browser Agent';
+export const APP_VERSION = '3.0.0';
 
 export const SUPPORTED_LANGUAGES: readonly SupportedLanguage[] = [
   'C',

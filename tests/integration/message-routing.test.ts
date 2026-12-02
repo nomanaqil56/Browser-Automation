@@ -137,6 +137,16 @@ describe('Background <-> Content Script <-> Adapter Integration', () => {
     expect(connRes.ok).toBe(true);
     expect((connRes.data as { state: string }).state).toBe('connected');
 
+    const detectRes = await router.handleMessage({ type: 'AI_DETECT_PROVIDERS' });
+    expect(detectRes.ok).toBe(true);
+    const detected = detectRes.data as {
+      localReady: boolean;
+      localModels: Array<{ id: string }>;
+      geminiReady: boolean;
+    };
+    expect(detected.localReady).toBe(true);
+    expect(detected.localModels[0]?.id).toBe('qwen2.5-coder-7b-instruct');
+
     const solveRes = await router.handleMessage({
       type: 'AI_REQUEST',
       payload: {

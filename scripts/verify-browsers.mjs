@@ -69,7 +69,7 @@ async function verifyBrowser(name, executablePath, testUrl) {
       state: 'visible',
       timeout: 10000,
     });
-    await sidePanel.getByText('Agent Dashboard').waitFor({ state: 'visible', timeout: 10000 });
+    await sidePanel.getByLabel('Autonomous task objective').waitFor({ state: 'visible', timeout: 10000 });
 
     if (pageErrors.length > 0) {
       throw new Error(`Uncaught Side Panel errors: ${pageErrors.join(' | ')}`);
