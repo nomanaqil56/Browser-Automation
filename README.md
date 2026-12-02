@@ -115,6 +115,7 @@ npm run test:e2e
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Manual Testing Guide (Chrome)](docs/MANUAL_TESTING_GUIDE.md)
 - [Supported Features](docs/SUPPORTED_FEATURES.md)
 - [AI Configuration](docs/AI_CONFIGURATION.md)
 - [GUVI Integration](docs/GUVI_INTEGRATION.md)

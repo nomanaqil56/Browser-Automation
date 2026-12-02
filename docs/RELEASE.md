@@ -39,6 +39,6 @@ Verify bundle integrity in `dist/`:
 4. **Rollback Procedure:** Revert offending commits cleanly with `git revert <sha>` on `main` (never rewrite history / never force-push), rebuild `dist/`, and re-verify gates before publishing a patch version (`2.0.1`).
 
 ## 4. Remaining Manual CWS, Workflow Scope & Live-Account Gates (User Action Required)
-- Perform manual interactive acceptance run inside Google Chrome with your live signed-in `https://gemini.google.com` Google account across open/signed-out/session-expiry flows.
-- To activate GitHub Actions CI automatically on push, copy [`ci.workflow.yml`](ci.workflow.yml) to `.github/workflows/ci.yml` and push using a token with GitHub `workflow` OAuth scope (or add via the GitHub web UI).
+- Perform manual interactive acceptance run inside Google Chrome with your live signed-in `https://gemini.google.com` Google account following [MANUAL_TESTING_GUIDE.md](MANUAL_TESTING_GUIDE.md).
+- To activate GitHub Actions CI automatically on push, push `.github/workflows/ci.yml` using a git credential/PAT with the GitHub `workflow` OAuth scope (or paste [ci.workflow.yml](ci.workflow.yml) into `.github/workflows/ci.yml` via the GitHub web UI).
 - Register/sign into the Google Chrome Web Store Developer Dashboard (with 2-Step Verification enabled), upload the zipped `dist/` package, attach icons/screenshots, and link [PRIVACY_POLICY.md](PRIVACY_POLICY.md).

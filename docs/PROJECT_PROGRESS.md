@@ -1,43 +1,41 @@
-# Browser-Automation — Project Progress & Final Roadmap Tracker
+# Browser-Automation — Project Progress & Finalization Tracker
 
 **Repository:** `https://github.com/nomanaqil56/Browser-Automation`  
 **Active Branch:** `main`  
-**Latest Verified Code Commit:** `5af7370`
+**Latest Verified Code Commit:** `0c6a397`
 
 ---
 
-## Final Roadmap Deliverable Matrix (F01–F22)
-
-| ID | Deliverable | Status | Verified Implementation / Boundaries |
-| :--- | :--- | :--- | :--- |
-| **F01** | Architecture & code audit | **VERIFIED** | Audited MV3 manifest, alarms (`0.5` min >= 30s), sender security, cross-frame controller, engine checkpoints, and UI modules. |
-| **F02** | Gemini authenticated integration | **IMPLEMENTED / TESTED** | `src/content/gemini-content.ts` & `src/gemini/gemini-bridge.ts` (multi-tab auth discovery, `MutationObserver`, auth/UI checks) verified in Vitest + routed E2E DOM + live signed-out `gemini.google.com/app`. Interactive multi-step run with personal signed-in Google account remains a manual user acceptance step. |
-| **F03** | Gemini failure handling | **VERIFIED** | Auth expiry, CAPTCHA, rate-limit, UI drift, and permissioned provider fallback (`waiting_provider_fallback`) tested in Vitest & Chromium E2E. |
-| **F04** | `agent.md` instruction system | **VERIFIED** | `src/agent/agent-md-parser.ts` (conflicts + immutable boundaries) & `AgentMdPage.tsx`. |
-| **F05** | Dependency-aware task planner | **VERIFIED** | DAG cycle detection, priority ordering, and `replaceRemainingTasks()` replanning (`src/agent/planner.ts`). |
-| **F06** | General browser controller | **VERIFIED** | Open Shadow DOM, same-origin `<iframe>`, ARIA combobox, scrollable containers, `press_key`, semantic scoring & `ELEMENT_AMBIGUOUS` disambiguation. |
-| **F07** | Autonomous execution engine | **VERIFIED** | Single-action Observe-Think-Validate-Act-Verify loop, final objective verification (`finalVerification`), and approval gates. |
-| **F08** | Recovery and replanning | **VERIFIED** | `RecoveryEngine` (`ELEMENT_NOT_FOUND`, `ELEMENT_AMBIGUOUS`, timeouts) and dynamic `replan`. |
-| **F09** | Persistent execution & lifecycle | **VERIFIED** | Durable checkpoints, Chrome 120+ `0.5` min alarm, `hydrateOrReconcile()` (`paused_ambiguous`), and idempotent `resume()` guidance. |
-| **F10** | Multi-tab automation | **VERIFIED** | `open_tab`, `switch_tab`, `close_tab` actions and bounded cross-tab `tabObservations` memory verified in Chromium E2E. |
-| **F11** | Complex DOM compatibility | **VERIFIED** | Shadow DOM, same-origin `<iframe>`, custom ARIA dropdown, and ambiguous multi-card Disambiguation E2E passing. |
-| **F12** | Security audit | **VERIFIED** | `validateMessageSender`, prompt-injection sanitization, secret redaction, no `eval`/`new Function`, zero cookie/password access. |
-| **F13** | Privacy controls | **VERIFIED** | `Minimal Context Only`, `Ask & Preview Locally Before Sending`, permissioned Cloud fallback disclosure, and [PRIVACY_POLICY.md](PRIVACY_POLICY.md). |
-| **F14** | Dashboard & UX | **VERIFIED** | Task Inspector, chronological Timeline toggle, action category badges, recovery panel, and structured Completion Report. |
-| **F15** | Real website test suite | **VERIFIED** | Live GUVI CodeKata (`odd-or-even-sum`, `palindrome-check`), live signed-out `gemini.google.com/app`, and local multi-structure HTTP apps. |
-| **F16** | Automated CI pipeline | **TEMPLATE + LOCAL CI** | `npm run ci` & `npm run verify:security` verified locally; workflow YAML saved at [`ci.workflow.yml`](ci.workflow.yml) (copy to `.github/workflows/ci.yml` when pushing with `workflow` OAuth scope). |
-| **F17** | Performance & bounds optimization | **VERIFIED** | Bounded `tabObservations` (max 6), `checkpoints` (max 50), `activityLog`, prompt context caps (`maxContextChars`), observer cleanups. |
-| **F18** | Documentation & feature matrix | **VERIFIED** | `README.md`, `SUPPORTED_FEATURES.md`, `PRIVACY_POLICY.md`, `RELEASE.md`, `SECURITY.md`, `KNOWN_LIMITATIONS.md`, `TESTING.md`, `CHANGELOG.md`. |
-| **F19** | Browser compatibility | **VERIFIED** | Unpacked MV3 verified in Playwright Chromium, **Microsoft Edge**, and **Brave Browser** (`npm run verify:browsers`). |
-| **F20** | Release packaging | **VERIFIED** | `scripts/verify-dist.mjs` enforces `minimum_chrome_version: "120"`, `script-src 'self'` CSP, and zero test/sourcemap/env artifacts (`dist/`). |
-| **F21** | Chrome Web Store preparation | **DOCS READY** | Permission justifications, Single Purpose description, and Privacy Policy prepared in [RELEASE.md](RELEASE.md); developer account submission is manual. |
-| **F22** | Final acceptance testing | **AUTOMATED PASS** | All automated checks green (`typecheck`, `lint`, 56 Vitest tests, `verify:security`, `build`, `verify:dist`, 4 Chromium E2E tests, Edge/Brave load). |
+## Status Classification Key
+- **IMPLEMENTED**: Code implemented in repository.
+- **AUTOMATED TEST PASSED**: Verified via TypeScript, ESLint, Vitest unit/integration tests, or build checks.
+- **REAL BROWSER TEST PASSED**: Verified loading real built MV3 extension in Chromium, Microsoft Edge, or Brave Browser.
+- **MANUAL USER ACCEPTANCE REQUIRED**: Requires your personal Google Chrome installation, signed-in Google account on `https://gemini.google.com`, GitHub `workflow` OAuth scope, or Chrome Web Store developer account.
+- **NOT IMPLEMENTED**: Excluded by design or out of scope.
+- **KNOWN LIMITATION**: Platform/protocol boundary documented in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 ---
 
-## Latest Verification Run Summary (`5af7370`)
+## Final Stabilization & Deliverable Matrix
 
-- `npm run ci`: **Passed** (`tsc --noEmit`: 0 errors, `eslint .`: 0 errors, `vitest run`: **16 files / 56 tests**, production build + `verify:dist`: `21.19 MB`)
-- `npm run verify:security`: **Passed** (**2 files / 6 tests**)
+| Deliverable | Status | Concrete Evidence / Boundaries |
+| :--- | :--- | :--- |
+| **Architecture & Codebase Stabilization (`0c6a397`)** | **AUTOMATED TEST PASSED** | Fixed disabled Send resolution, `startNewChat` race, empty Stop hang (`GEMINI_INCOMPLETE_RESPONSE`), `handlePort` sender check, final verification failure honesty, `about:blank` placeholder handling, Gemini tab non-hijacking, and 1-click `permissionRequiredUrl` grant-and-retry. |
+| **Typecheck, Lint & MV3 Bundle (`verify:dist`)** | **AUTOMATED TEST PASSED** | `tsc --noEmit` (0 errors), `eslint .` (0 errors), Vite MV3 build (`21.19 MB`), `verify:dist` verifies `minimum_chrome_version >= 120`, strict `script-src 'self'` CSP, and zero `.map`/test/`.env` artifacts. |
+| **Unit, Integration & Security Suites** | **AUTOMATED TEST PASSED** | Vitest `16` test files / `59` tests passing (`npm run test`), security focus `2` files / `7` tests passing (`npm run verify:security`). |
+| **Playwright Chromium MV3 E2E Suite** | **REAL BROWSER TEST PASSED** | `4/4` tests passing (`extension.spec.ts`): Gemini routed DOM workflow + recovery + approval + Pause/Resume; live `guvi.in` extraction + Ace insertion + debugging; live signed-out `gemini.google.com/app` + Emergency Stop; Shadow DOM + same-origin iframe + ARIA combobox + `ELEMENT_AMBIGUOUS` disambiguation + multi-tab `open_tab`/`switch_tab` + Task Inspector/Timeline/Completion Report. |
+| **Microsoft Edge & Brave Browser Load** | **REAL BROWSER TEST PASSED** | `npm run verify:browsers`: unpacked `dist/` loaded cleanly, Service Worker active, Side Panel rendered with 0 page errors in both Microsoft Edge and Brave Browser. |
+| **Google Chrome Interactive Install & Acceptance** | **MANUAL USER ACCEPTANCE REQUIRED** | `chrome.exe` is not installed on dev host (`verify:browsers` skips Google Chrome cleanly); manual walkthrough provided in [MANUAL_TESTING_GUIDE.md](MANUAL_TESTING_GUIDE.md). |
+| **Authenticated Signed-In Gemini E2E Flow** | **MANUAL USER ACCEPTANCE REQUIRED** | Automated E2E covers live unauthenticated detection plus bundled `gemini-content.js` against routed Gemini DOM; real signed-in multi-step test requires your personal Google account. |
+| **GitHub Actions Workflow (`.github/workflows/ci.yml`)** | **IMPLEMENTED (PUSH BLOCKED BY TOKEN SCOPE)** | Workflow YAML prepared & validated at `.github/workflows/ci.yml` (and mirrored at `docs/ci.workflow.yml`); pushing `.github/workflows/ci.yml` requires GitHub OAuth `workflow` scope on git credentials (`GitHub Actions: NOT ACTIVE`). |
+| **Manual Chrome Testing Guide & Release Docs** | **IMPLEMENTED** | Added [MANUAL_TESTING_GUIDE.md](MANUAL_TESTING_GUIDE.md) (10 test objectives + non-developer guide) and updated `README.md`, `SUPPORTED_FEATURES.md`, `SECURITY.md`, `KNOWN_LIMITATIONS.md`, `PRIVACY_POLICY.md`, `RELEASE.md`, `TESTING.md`, `CHANGELOG.md`. |
+| **Chrome Web Store Developer Account Submission** | **MANUAL USER ACCEPTANCE REQUIRED** | Privacy Policy & permission justifications prepared in [PRIVACY_POLICY.md](PRIVACY_POLICY.md) & [RELEASE.md](RELEASE.md); CWS submission requires developer account. |
+
+---
+
+## Latest Verification Run Summary (`0c6a397`)
+
+- `npm run ci`: **Passed** (`tsc --noEmit`: 0 errors, `eslint .`: 0 errors, `vitest run`: **16 files / 59 tests**, `build` + `verify:dist`: `21.19 MB`)
+- `npm run verify:security`: **Passed** (**2 files / 7 tests**)
 - `npm run test:e2e`: **Passed** (**4 Playwright Chromium MV3 E2E tests**)
-- `npm run verify:browsers`: **Passed** (**Microsoft Edge** & **Brave Browser** unpacked MV3 load & Side Panel render verified)
+- `npm run verify:browsers`: **Google Chrome: SKIPPED (not installed)**; **Microsoft Edge: PASS (0 runtime errors)**; **Brave Browser: PASS (0 runtime errors)**

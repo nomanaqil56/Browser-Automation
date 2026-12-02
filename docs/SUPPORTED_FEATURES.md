@@ -3,12 +3,12 @@
 ## 1. Supported Browsers
 Manifest declares `"manifest_version": 3` and `"minimum_chrome_version": "120"` (`public/manifest.json`).
 
-| Browser | Automated Verification Status | Notes |
+| Browser | Verification Status | Notes |
 | :--- | :--- | :--- |
-| **Chromium (Playwright)** | Verified (`4/4` E2E tests passing) | Full Side Panel / Service Worker / Content Script / Multi-tab E2E coverage. |
-| **Microsoft Edge** | Verified (`npm run verify:browsers`) | Unpacked `dist/` loaded cleanly; SW active & Side Panel rendered. |
-| **Brave Browser** | Verified (`npm run verify:browsers`) | Unpacked `dist/` loaded cleanly; SW active & Side Panel rendered. |
-| **Google Chrome** | Shared Chromium MV3 baseline | Separate `chrome.exe` binary not installed on dev host; verify unpacked/store install in target Chrome environment. |
+| **Chromium (Playwright)** | `REAL BROWSER TEST PASSED` (`4/4` E2E tests) | Full Side Panel / Service Worker / Content Script / Multi-tab E2E coverage. |
+| **Microsoft Edge** | `REAL BROWSER TEST PASSED` (`npm run verify:browsers`) | Unpacked `dist/` loaded cleanly; SW active & Side Panel rendered (0 page errors). |
+| **Brave Browser** | `REAL BROWSER TEST PASSED` (`npm run verify:browsers`) | Unpacked `dist/` loaded cleanly; SW active & Side Panel rendered (0 page errors). |
+| **Google Chrome** | `MANUAL USER ACCEPTANCE REQUIRED` | Separate `chrome.exe` binary not installed on dev host (`verify:browsers` reports SKIP); follow [MANUAL_TESTING_GUIDE.md](MANUAL_TESTING_GUIDE.md). |
 
 ## 2. Supported AI Reasoning Providers
 

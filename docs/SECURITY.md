@@ -24,8 +24,9 @@ Browser-Automation is a local-first Chrome Extension (Manifest V3). All orchestr
 
 1. **Runtime Message Schema Check:** `isValidExtensionMessage()` rejects non-object or unrecognized message types.
 2. **Sender Origin Validation (`validateMessageSender()`):**
-   - Rejects messages whose `sender.id` does not match `chrome.runtime.id`.
+   - Rejects messages and `chrome.runtime.Port` stream connections (`handlePort` in `message-router.ts`) whose `sender.id` does not match `chrome.runtime.id`.
    - Permits privileged control messages (`AGENT_*`, `GEMINI_*`, `BROWSER_*`, `AI_*`, `INSERT_CODE`, `READ_PROBLEM`, etc.) from non-tab extension contexts (Side Panel) and trusted top-level extension UI pages (`chrome-extension://<id>/...` with `frameId` undefined or `0`), while restricting webpage content-script tabs (`sender.tab`) strictly to `PING` and `PROBLEM_DETECTED`.
+   - When no target webpage tab is open yet (`empty-no-tab` placeholder at `about:blank`), only safe non-DOM coordination actions (`open_tab`, `switch_tab`, `replan`, `complete_task`, `ask_user`, `fail_task`) are permitted—DOM manipulation on blocked origins remains prohibited.
 
 ---
 

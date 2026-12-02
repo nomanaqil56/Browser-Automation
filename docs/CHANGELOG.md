@@ -2,6 +2,12 @@
 
 ## [2.0.0] — 2026-12-02
 
+### Final Stabilization & Manual Chrome Readiness (`0c6a397`)
+- **Gemini Web Bridge Reliability (`src/content/gemini-content.ts`, `src/agent/recovery-engine.ts`):** Fixed `waitForSendEnabled` resolving disabled Send buttons (`GEMINI_UI_CHANGED`), replaced fixed `startNewChat` delay with `MutationObserver` reset waiting, detected Stop finishing without output (`GEMINI_INCOMPLETE_RESPONSE`), and improved Quill selection activation.
+- **Security & Port Hardening (`src/background/message-router.ts`):** Enforced `validateMessageSender` on `handlePort` connections and incoming stream messages to close untrusted tab port exposure.
+- **Execution Engine & Permission Recovery (`src/agent/execution-engine.ts`, `src/browser/tab-controller.ts`, `src/agent/action-validator.ts`):** Prevented target selection from hijacking open `gemini.google.com` tabs or crashing before `open_tab` when starting from Chrome New Tab, required genuine final verification (`verifyFinalObjective` fails/pauses honestly instead of reporting completed on verification errors), and captured `permissionRequiredUrl` on `PERMISSION_DENIED`.
+- **Dashboard & Cross-Browser Verification (`src/sidepanel/`, `scripts/verify-browsers.mjs`, `docs/MANUAL_TESTING_GUIDE.md`):** Auto-synced active target tab on `AGENT_STATE_CHANGED`, added 1-click **Grant Access & Retry** button on permission blockers, expanded security/Gemini/engine tests (`16` Vitest files / `59` tests, `7` security checks, `4` Playwright E2E), verified Microsoft Edge & Brave unpacked loading with zero console errors, and authored [MANUAL_TESTING_GUIDE.md](MANUAL_TESTING_GUIDE.md).
+
 ### Added & Hardened (`5af7370`)
 - **MV3 Lifecycle & Alarm Compliance:** Fixed `chrome.alarms` keepalive interval from `0.4` min to `0.5` min (`30s`, Chrome 120+ compliant), added `minimum_chrome_version: "120"`, and strengthened `hydrateOrReconcile()` + `resume()` idempotency checks on interrupted consequential checkpoints.
 - **Permissioned AI Provider Fallback & Multi-Tab Gemini Discovery:** `GeminiWebBridge` scans multiple Gemini tabs to select an authenticated, ready session automatically. When Gemini is unavailable and Local/Cloud AI fallback is configured, `AutonomousExecutionEngine` pauses in `waiting_provider_fallback` with explicit user consent & cloud disclosure before switching providers.
