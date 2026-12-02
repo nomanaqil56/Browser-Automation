@@ -66,10 +66,12 @@ function main() {
     }
   }
 
+  assertFile('agent.md');
+  assertFile('content/gemini-content.js');
   assertFile('assets/workers/editor.worker.js');
   assertFile('assets/workers/ts.worker.js');
 
-  console.log('[CodePilot AI] dist/ manifest and all referenced files verified successfully.');
+  console.log('[Browser-Automation] dist/ manifest and all referenced files verified successfully.');
 }
 
 main();

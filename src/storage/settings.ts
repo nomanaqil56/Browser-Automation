@@ -1,6 +1,13 @@
-import { CLOUD_PROVIDER_PRESETS, DEFAULT_LOCAL_ENDPOINT, DEFAULT_SETTINGS, STORAGE_KEYS } from '@/shared/constants';
+import {
+  CLOUD_PROVIDER_PRESETS,
+  DEFAULT_AGENT_EXECUTION_SETTINGS,
+  DEFAULT_GEMINI_WEB_CONFIG,
+  DEFAULT_LOCAL_ENDPOINT,
+  DEFAULT_SETTINGS,
+  STORAGE_KEYS,
+} from '@/shared/constants';
 import { CodePilotError } from '@/shared/errors';
-import type { ExtensionSettings } from '@/shared/types';
+import type { AIProviderMode, ExtensionSettings, PrivacySharingPolicy } from '@/shared/types';
 import { isValidHttpUrl, normalizeLanguage } from '@/shared/validators';
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -10,9 +17,26 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
   return Math.min(max, Math.max(min, value));
 }
 
+function sanitizeAIMode(rawMode: unknown): AIProviderMode {
+  if (rawMode === 'local' || rawMode === 'cloud' || rawMode === 'gemini_web') {
+    return rawMode;
+  }
+  return DEFAULT_SETTINGS.ai.mode;
+}
+
+function sanitizeSharingPolicy(rawPolicy: unknown): PrivacySharingPolicy {
+  if (rawPolicy === 'minimal' || rawPolicy === 'ask_before_send' || rawPolicy === 'standard') {
+    return rawPolicy;
+  }
+  return DEFAULT_GEMINI_WEB_CONFIG.sharingPolicy;
+}
+
 export function sanitizeSettings(raw: unknown): ExtensionSettings {
   const input = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<ExtensionSettings>;
   const rawAi = (typeof input.ai === 'object' && input.ai !== null ? input.ai : {}) as Partial<ExtensionSettings['ai']>;
+  const rawGeminiWeb = (
+    typeof rawAi.geminiWeb === 'object' && rawAi.geminiWeb !== null ? rawAi.geminiWeb : {}
+  ) as Partial<ExtensionSettings['ai']['geminiWeb']>;
   const rawLocal = (typeof rawAi.local === 'object' && rawAi.local !== null ? rawAi.local : {}) as Partial<
     ExtensionSettings['ai']['local']
   >;
@@ -22,6 +46,9 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
   const rawGeneral = (typeof input.general === 'object' && input.general !== null ? input.general : {}) as Partial<
     ExtensionSettings['general']
   >;
+  const rawAgent = (
+    typeof input.agent === 'object' && input.agent !== null ? input.agent : {}
+  ) as Partial<ExtensionSettings['agent']>;
   const rawAdapters = (
     typeof input.enabledAdapters === 'object' && input.enabledAdapters !== null ? input.enabledAdapters : {}
   ) as Partial<ExtensionSettings['enabledAdapters']>;
@@ -43,7 +70,38 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
 
   return {
     ai: {
-      mode: rawAi.mode === 'cloud' ? 'cloud' : 'local',
+      mode: sanitizeAIMode(rawAi.mode),
+      geminiWeb: {
+        preferredTabId:
+          typeof rawGeminiWeb.preferredTabId === 'number' && Number.isInteger(rawGeminiWeb.preferredTabId)
+            ? rawGeminiWeb.preferredTabId
+            : null,
+        autoOpenTab:
+          typeof rawGeminiWeb.autoOpenTab === 'boolean'
+            ? rawGeminiWeb.autoOpenTab
+            : DEFAULT_GEMINI_WEB_CONFIG.autoOpenTab,
+        startFreshChatPerTask:
+          typeof rawGeminiWeb.startFreshChatPerTask === 'boolean'
+            ? rawGeminiWeb.startFreshChatPerTask
+            : DEFAULT_GEMINI_WEB_CONFIG.startFreshChatPerTask,
+        responseTimeoutMs: Math.round(
+          clampNumber(
+            rawGeminiWeb.responseTimeoutMs,
+            10000,
+            300000,
+            DEFAULT_GEMINI_WEB_CONFIG.responseTimeoutMs
+          )
+        ),
+        sharingPolicy: sanitizeSharingPolicy(rawGeminiWeb.sharingPolicy),
+        maxContextChars: Math.round(
+          clampNumber(
+            rawGeminiWeb.maxContextChars,
+            800,
+            16000,
+            DEFAULT_GEMINI_WEB_CONFIG.maxContextChars
+          )
+        ),
+      },
       local: {
         endpoint: localEndpoint,
         model: typeof rawLocal.model === 'string' ? rawLocal.model.trim() : DEFAULT_SETTINGS.ai.local.model,
@@ -77,6 +135,66 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
         typeof rawGeneral.autoDetectOnNavigation === 'boolean'
           ? rawGeneral.autoDetectOnNavigation
           : DEFAULT_SETTINGS.general.autoDetectOnNavigation,
+    },
+    agent: {
+      maxRetriesPerAction: Math.round(
+        clampNumber(
+          rawAgent.maxRetriesPerAction,
+          1,
+          8,
+          DEFAULT_AGENT_EXECUTION_SETTINGS.maxRetriesPerAction
+        )
+      ),
+      maxTaskDurationMs: Math.round(
+        clampNumber(
+          rawAgent.maxTaskDurationMs,
+          30000,
+          3600000,
+          DEFAULT_AGENT_EXECUTION_SETTINGS.maxTaskDurationMs
+        )
+      ),
+      maxTotalActions: Math.round(
+        clampNumber(rawAgent.maxTotalActions, 5, 150, DEFAULT_AGENT_EXECUTION_SETTINGS.maxTotalActions)
+      ),
+      maxGeminiRequests: Math.round(
+        clampNumber(rawAgent.maxGeminiRequests, 3, 100, DEFAULT_AGENT_EXECUTION_SETTINGS.maxGeminiRequests)
+      ),
+      loopDetectionWindow: Math.round(
+        clampNumber(
+          rawAgent.loopDetectionWindow,
+          4,
+          20,
+          DEFAULT_AGENT_EXECUTION_SETTINGS.loopDetectionWindow
+        )
+      ),
+      loopRepeatThreshold: Math.round(
+        clampNumber(
+          rawAgent.loopRepeatThreshold,
+          2,
+          8,
+          DEFAULT_AGENT_EXECUTION_SETTINGS.loopRepeatThreshold
+        )
+      ),
+      requireApprovalForNavigation:
+        typeof rawAgent.requireApprovalForNavigation === 'boolean'
+          ? rawAgent.requireApprovalForNavigation
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.requireApprovalForNavigation,
+      requireApprovalForCodeInsertion:
+        typeof rawAgent.requireApprovalForCodeInsertion === 'boolean'
+          ? rawAgent.requireApprovalForCodeInsertion
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.requireApprovalForCodeInsertion,
+      requireApprovalForFormSubmit:
+        typeof rawAgent.requireApprovalForFormSubmit === 'boolean'
+          ? rawAgent.requireApprovalForFormSubmit
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.requireApprovalForFormSubmit,
+      enableScreenshots:
+        typeof rawAgent.enableScreenshots === 'boolean'
+          ? rawAgent.enableScreenshots
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.enableScreenshots,
+      enableLocalLogging:
+        typeof rawAgent.enableLocalLogging === 'boolean'
+          ? rawAgent.enableLocalLogging
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.enableLocalLogging,
     },
     enabledAdapters: {
       guvi: typeof rawAdapters.guvi === 'boolean' ? rawAdapters.guvi : true,

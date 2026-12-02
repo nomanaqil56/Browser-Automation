@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "CodePilot AI",
-  "version": "1.0.0",
-  "description": "Intelligent coding companion for GUVI CodeKata and supported programming platforms with local LM Studio and cloud AI support.",
+  "name": "Browser-Automation",
+  "version": "2.0.0",
+  "description": "Autonomous AI browser agent that uses your logged-in Gemini web session and agent.md to plan, execute, observe, and recover multi-step browser workflows.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -10,7 +10,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open CodePilot AI",
+    "default_title": "Open Browser-Automation Agent",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -29,9 +29,12 @@
     "storage",
     "sidePanel",
     "activeTab",
-    "scripting"
+    "scripting",
+    "tabs",
+    "alarms"
   ],
   "host_permissions": [
+    "https://gemini.google.com/*",
     "https://www.guvi.in/*",
     "https://guvi.in/*",
     "http://127.0.0.1/*",
@@ -49,6 +52,15 @@
       ],
       "js": [
         "content/content-script.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/gemini-content.js"
       ],
       "run_at": "document_idle"
     }

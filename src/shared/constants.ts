@@ -1,7 +1,14 @@
-import type { CloudProviderPreset, ExtensionSettings, SupportedLanguage } from './types';
+import type {
+  AgentExecutionSettings,
+  CloudProviderPreset,
+  ExtensionSettings,
+  GeminiWebConfig,
+  SupportedLanguage,
+} from './types';
 
-export const APP_NAME = 'CodePilot AI';
-export const APP_VERSION = '1.0.0';
+export const APP_NAME = 'Browser-Automation';
+export const APP_SUBTITLE = 'Autonomous AI Browser Agent';
+export const APP_VERSION = '2.0.0';
 
 export const SUPPORTED_LANGUAGES: readonly SupportedLanguage[] = [
   'C',
@@ -11,7 +18,33 @@ export const SUPPORTED_LANGUAGES: readonly SupportedLanguage[] = [
   'JavaScript',
 ] as const;
 
+export const GEMINI_APP_URL = 'https://gemini.google.com/app';
+export const GEMINI_HOST_PATTERNS = ['gemini.google.com'] as const;
+
 export const DEFAULT_LOCAL_ENDPOINT = 'http://127.0.0.1:1234/v1';
+
+export const DEFAULT_GEMINI_WEB_CONFIG: GeminiWebConfig = {
+  preferredTabId: null,
+  autoOpenTab: true,
+  startFreshChatPerTask: false,
+  responseTimeoutMs: 90000,
+  sharingPolicy: 'minimal',
+  maxContextChars: 4500,
+};
+
+export const DEFAULT_AGENT_EXECUTION_SETTINGS: AgentExecutionSettings = {
+  maxRetriesPerAction: 3,
+  maxTaskDurationMs: 600000,
+  maxTotalActions: 35,
+  maxGeminiRequests: 25,
+  loopDetectionWindow: 8,
+  loopRepeatThreshold: 3,
+  requireApprovalForNavigation: false,
+  requireApprovalForCodeInsertion: true,
+  requireApprovalForFormSubmit: true,
+  enableScreenshots: false,
+  enableLocalLogging: true,
+};
 
 export const CLOUD_PROVIDER_PRESETS: Record<
   CloudProviderPreset,
@@ -51,7 +84,8 @@ export const CLOUD_PROVIDER_PRESETS: Record<
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   ai: {
-    mode: 'local',
+    mode: 'gemini_web',
+    geminiWeb: { ...DEFAULT_GEMINI_WEB_CONFIG },
     local: {
       endpoint: DEFAULT_LOCAL_ENDPOINT,
       model: '',
@@ -77,6 +111,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
     includeEdgeCasesInExplanation: true,
     autoDetectOnNavigation: true,
   },
+  agent: { ...DEFAULT_AGENT_EXECUTION_SETTINGS },
   enabledAdapters: {
     guvi: true,
     generic: true,
@@ -90,11 +125,17 @@ export const STORAGE_KEYS = {
   RECENT_PROBLEMS: 'codepilot_recent_problems_v1',
   PAGE_CONTEXT_BY_TAB: 'codepilot_page_context_by_tab_v1',
   CONNECTION_STATUS: 'codepilot_connection_status_v1',
+  AGENT_MD: 'browser_automation_agent_md_v1',
+  AGENT_EXECUTION_STATE: 'browser_automation_execution_state_v1',
+  AGENT_EXECUTION_HISTORY: 'browser_automation_execution_history_v1',
+  AGENT_LOGS: 'browser_automation_logs_v1',
 } as const;
 
 export const MAX_STORED_SESSIONS = 40;
 export const MAX_RECENT_PROBLEMS = 30;
 export const MAX_MESSAGES_PER_SESSION = 100;
+export const MAX_AGENT_ACTIVITY_LOGS = 200;
+export const MAX_STORED_AGENT_RUNS = 20;
 
 export const GUVI_HOST_PATTERNS = [
   'guvi.in',

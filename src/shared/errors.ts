@@ -31,6 +31,18 @@ export class CodePilotError extends Error {
   }
 }
 
+export class AgentError extends CodePilotError {
+  constructor(
+    category: ErrorCategory,
+    code: string,
+    message: string,
+    options?: { details?: string; recoverable?: boolean; cause?: unknown }
+  ) {
+    super(category, code, message, options);
+    this.name = 'AgentError';
+  }
+}
+
 export function serializeError(err: unknown, fallbackCategory: ErrorCategory = 'VALIDATION'): SerializedAppError {
   if (err instanceof CodePilotError) {
     return err.toJSON();
@@ -77,6 +89,19 @@ export function isSerializedAppError(value: unknown): value is SerializedAppErro
 export function formatUserFriendlyError(err: SerializedAppError | unknown): string {
   const serialized = serializeError(err);
   switch (serialized.code) {
+    case 'GEMINI_TAB_NOT_FOUND':
+      return 'No open Gemini tab (https://gemini.google.com) was found. Open Gemini and sign in to your Google account.';
+    case 'GEMINI_AUTH_REQUIRED':
+    case 'GEMINI_AUTH_EXPIRED':
+      return 'Your Gemini browser session is not signed in or has expired. Sign in directly in the Gemini tab and reconnect.';
+    case 'GEMINI_UI_CHANGED':
+      return serialized.message || 'Gemini web interface selectors did not match the expected elements. Please check the Gemini tab.';
+    case 'GEMINI_CAPTCHA_BLOCKED':
+      return 'Gemini displayed a verification or CAPTCHA prompt. Complete it manually in the Gemini tab before resuming.';
+    case 'GEMINI_RATE_LIMITED':
+      return 'Gemini reported a rate or usage limit. Wait a moment before retrying.';
+    case 'GEMINI_TIMEOUT':
+      return 'Gemini took too long to finish generating a response. Check the Gemini tab and retry.';
     case 'LOCAL_SERVER_UNAVAILABLE':
       return 'Local AI server is unreachable. Make sure LM Studio is running with the local server started on the configured port.';
     case 'AUTH_FAILED':
@@ -91,12 +116,24 @@ export function formatUserFriendlyError(err: SerializedAppError | unknown): stri
       return `The AI returned an invalid or incomplete response. ${serialized.details ?? ''}`.trim();
     case 'CONTENT_SCRIPT_UNAVAILABLE':
       return 'Could not connect to the active page. Refresh the page or grant site access in Browser Settings.';
+    case 'PERMISSION_DENIED':
+      return serialized.message || 'Site permission is required to inspect or control this webpage.';
     case 'UNSUPPORTED_WEBSITE':
-      return 'This webpage is not currently supported or no coding problem was detected.';
+      return 'This webpage is restricted or cannot be inspected by browser extensions.';
     case 'EDITOR_NOT_DETECTED':
       return 'No supported code editor was detected on the current page. You can still edit and copy code in the Code Workspace.';
     case 'EDITOR_RESTRICTED':
       return serialized.message || 'Direct editor insertion is restricted on this page. Copy code manually if permitted.';
+    case 'ASSESSMENT_RESTRICTED':
+      return serialized.message || 'This page appears to be a graded or restricted assessment. Automatic submission and restricted code insertion are blocked.';
+    case 'LOOP_DETECTED':
+      return serialized.message || 'Execution paused because a repeated action loop was detected.';
+    case 'LIMIT_EXCEEDED':
+      return serialized.message || 'Execution stopped because a configured safety limit was reached.';
+    case 'ELEMENT_NOT_FOUND':
+      return serialized.message || 'The target element could not be located on the page.';
+    case 'ORIGIN_BLOCKED':
+      return serialized.message || 'Navigation or action on this origin is blocked by agent.md safety rules.';
     case 'PROBLEM_INCOMPLETE':
       return serialized.message || 'Extracted problem details are incomplete. Review or edit them manually before generating a solution.';
     default:

@@ -1,6 +1,6 @@
 export type SupportedLanguage = 'C' | 'C++' | 'Java' | 'Python' | 'JavaScript';
 
-export type AIProviderMode = 'local' | 'cloud';
+export type AIProviderMode = 'gemini_web' | 'local' | 'cloud';
 
 export type CloudProviderPreset =
   | 'openai'
@@ -16,6 +16,19 @@ export type ConnectionState =
   | 'auth_failed'
   | 'model_unavailable'
   | 'request_failed';
+
+export type GeminiConnectionState =
+  | 'connected'
+  | 'unauthenticated'
+  | 'tab_not_found'
+  | 'connecting'
+  | 'generating'
+  | 'ui_changed'
+  | 'blocked_captcha'
+  | 'rate_limited'
+  | 'error';
+
+export type PrivacySharingPolicy = 'minimal' | 'ask_before_send' | 'standard';
 
 export type EditorKind = 'monaco' | 'codemirror5' | 'codemirror6' | 'ace' | 'textarea' | 'unknown';
 
@@ -120,6 +133,15 @@ export interface AIUsageInfo {
   totalTokens?: number;
 }
 
+export interface GeminiWebConfig {
+  preferredTabId: number | null;
+  autoOpenTab: boolean;
+  startFreshChatPerTask: boolean;
+  responseTimeoutMs: number;
+  sharingPolicy: PrivacySharingPolicy;
+  maxContextChars: number;
+}
+
 export interface LocalProviderConfig {
   endpoint: string;
   model: string;
@@ -149,13 +171,29 @@ export interface GeneralSettings {
 
 export interface AISettings {
   mode: AIProviderMode;
+  geminiWeb: GeminiWebConfig;
   local: LocalProviderConfig;
   cloud: CloudProviderConfig;
+}
+
+export interface AgentExecutionSettings {
+  maxRetriesPerAction: number;
+  maxTaskDurationMs: number;
+  maxTotalActions: number;
+  maxGeminiRequests: number;
+  loopDetectionWindow: number;
+  loopRepeatThreshold: number;
+  requireApprovalForNavigation: boolean;
+  requireApprovalForCodeInsertion: boolean;
+  requireApprovalForFormSubmit: boolean;
+  enableScreenshots: boolean;
+  enableLocalLogging: boolean;
 }
 
 export interface ExtensionSettings {
   ai: AISettings;
   general: GeneralSettings;
+  agent: AgentExecutionSettings;
   enabledAdapters: {
     guvi: boolean;
     generic: boolean;
@@ -196,6 +234,33 @@ export interface ConnectionStatusInfo {
   availableModels: AIModelInfo[];
   lastCheckedAt: number | null;
   errorMessage?: string;
+  geminiStatus?: GeminiTabStatus;
+}
+
+export interface GeminiUIDiagnostics {
+  hasComposer: boolean;
+  hasSendButton: boolean;
+  hasStopButton: boolean;
+  hasSignInPrompt: boolean;
+  hasAccountIndicator: boolean;
+  hasCaptcha: boolean;
+  hasRateLimitBanner: boolean;
+}
+
+export interface GeminiTabStatus {
+  state: GeminiConnectionState;
+  tabId: number | null;
+  url: string;
+  title: string;
+  authenticated: boolean;
+  interfaceReady: boolean;
+  isGenerating: boolean;
+  conversationUrl?: string;
+  messageCount: number;
+  lastCheckedAt: number;
+  errorCode?: string;
+  errorMessage?: string;
+  diagnostics?: GeminiUIDiagnostics;
 }
 
 export interface PageContextSnapshot {
@@ -209,11 +274,21 @@ export interface PageContextSnapshot {
   detectedLanguage: SupportedLanguage | null;
   editor: EditorDetectionResult | null;
   executionOutput: ExecutionOutputResult | null;
+  isAssessmentRestricted?: boolean;
+  assessmentIndicators?: string[];
   lastUpdatedAt: number;
   error?: string;
 }
 
-export type ErrorCategory = 'AI' | 'BROWSER' | 'EDITOR' | 'PROBLEM' | 'STORAGE' | 'VALIDATION';
+export type ErrorCategory =
+  | 'AI'
+  | 'GEMINI'
+  | 'BROWSER'
+  | 'EDITOR'
+  | 'PROBLEM'
+  | 'AGENT'
+  | 'STORAGE'
+  | 'VALIDATION';
 
 export interface SerializedAppError {
   category: ErrorCategory;
@@ -221,6 +296,298 @@ export interface SerializedAppError {
   message: string;
   details?: string;
   recoverable: boolean;
+}
+
+export type BrowserActionType =
+  | 'navigate'
+  | 'click'
+  | 'type'
+  | 'scroll'
+  | 'select_option'
+  | 'read_page'
+  | 'inspect_elements'
+  | 'wait_for_element'
+  | 'wait_for_navigation'
+  | 'insert_code'
+  | 'read_editor'
+  | 'read_output'
+  | 'capture_screenshot'
+  | 'complete_task'
+  | 'ask_user'
+  | 'fail_task';
+
+export interface ElementLocator {
+  accessibleName?: string;
+  label?: string;
+  role?: string;
+  text?: string;
+  placeholder?: string;
+  testId?: string;
+  selector?: string;
+  domHint?: string;
+  index?: number;
+}
+
+export interface ProposedAction {
+  actionId: string;
+  taskId: string;
+  type: BrowserActionType;
+  rationale: string;
+  target?: ElementLocator;
+  url?: string;
+  text?: string;
+  optionValue?: string;
+  scrollDirection?: 'up' | 'down' | 'top' | 'bottom' | 'to_element';
+  timeoutMs?: number;
+  code?: string;
+  language?: SupportedLanguage;
+  expectedOutcome: string;
+  requiresApproval?: boolean;
+  riskLevel?: 'low' | 'medium' | 'high';
+  resultNote?: string;
+}
+
+export interface InteractiveElementDescriptor {
+  refId: string;
+  tag: string;
+  role: string;
+  accessibleName: string;
+  label: string;
+  text: string;
+  placeholder: string;
+  inputType?: string;
+  disabled: boolean;
+  readOnly: boolean;
+  visible: boolean;
+  selectorHint: string;
+}
+
+export interface PageObservation {
+  tabId: number;
+  url: string;
+  title: string;
+  origin: string;
+  timestamp: number;
+  visibleTextSummary: string;
+  headings: string[];
+  interactiveElements: InteractiveElementDescriptor[];
+  alertsOrErrors: string[];
+  platform: 'guvi' | 'generic' | 'unsupported';
+  isAssessmentRestricted: boolean;
+  assessmentIndicators: string[];
+  problem?: ExtractedProblem | null;
+  editor?: EditorDetectionResult | null;
+  executionOutput?: ExecutionOutputResult | null;
+  domSignature: string;
+}
+
+export interface ActionExecutionResult {
+  ok: boolean;
+  actionType: BrowserActionType;
+  summary: string;
+  verifiedOutcome: boolean;
+  stateChanged: boolean;
+  partialSuccess?: boolean;
+  data?: unknown;
+  screenshotDataUrl?: string;
+  error?: SerializedAppError;
+  beforeUrl: string;
+  afterUrl: string;
+  timestamp: number;
+}
+
+export interface AgentInstructions {
+  rawMarkdown: string;
+  identity: {
+    name: string;
+    role: string;
+    description: string;
+  };
+  userObjective: string;
+  executionRules: string[];
+  taskDecompositionRequirements: string[];
+  browserPermissions: {
+    allowedOrigins: string[];
+    blockedOrigins: string[];
+    requireApprovalActions: BrowserActionType[];
+    allowNavigation: boolean;
+    allowCodeInsertion: boolean;
+    allowFormSubmission: boolean;
+  };
+  aiCommunicationRules: {
+    minimumContextOnly: boolean;
+    requirePreviewBeforeSend: boolean;
+    maxContextChars: number;
+    prohibitedData: string[];
+    notes: string[];
+  };
+  errorRecoveryPolicies: {
+    maxActionRetries: number;
+    maxGeminiRetries: number;
+    escalateAfterConsecutiveFailures: number;
+    strategies: string[];
+  };
+  completionCriteria: string[];
+  safetyBoundaries: {
+    neverExtractCredentials: boolean;
+    neverBypassAntiCheat: boolean;
+    neverAutoSubmitAssessments: boolean;
+    neverExecuteUntrustedScripts: boolean;
+    rules: string[];
+  };
+  warnings: string[];
+}
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export type TaskStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'blocked'
+  | 'skipped';
+
+export type TaskExecutionMethod =
+  | 'browser_action'
+  | 'gemini_reasoning'
+  | 'code_generation'
+  | 'verification'
+  | 'user_assisted';
+
+export interface TaskRetryPolicy {
+  maxRetries: number;
+  backoffMs: number;
+  attempts: number;
+}
+
+export interface AgentTask {
+  id: string;
+  description: string;
+  priority: TaskPriority;
+  dependencies: string[];
+  status: TaskStatus;
+  executionMethod: TaskExecutionMethod;
+  completionCriteria: string;
+  retryPolicy: TaskRetryPolicy;
+  lastError?: string;
+  resultSummary?: string;
+  startedAt?: number;
+  completedAt?: number;
+}
+
+export interface ExecutionPlan {
+  planId: string;
+  objective: string;
+  targetWebsites: string[];
+  requiredResources: string[];
+  constraints: string[];
+  completionConditions: string[];
+  status: 'understanding' | 'planning' | 'ready' | 'executing' | 'completed' | 'failed';
+  tasks: AgentTask[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AgentSessionStatus =
+  | 'idle'
+  | 'planning'
+  | 'running'
+  | 'paused'
+  | 'waiting_approval'
+  | 'waiting_context_preview'
+  | 'paused_ambiguous'
+  | 'recovering'
+  | 'completed'
+  | 'stopped'
+  | 'failed';
+
+export type ActivityPhase =
+  | 'understanding'
+  | 'planning'
+  | 'connecting_gemini'
+  | 'inspecting_page'
+  | 'waiting_approval'
+  | 'executing_action'
+  | 'verifying_result'
+  | 'recovering'
+  | 'completed'
+  | 'stopped'
+  | 'error';
+
+export interface ActivityLogEntry {
+  id: string;
+  timestamp: number;
+  phase: ActivityPhase;
+  level: 'info' | 'success' | 'warn' | 'error';
+  title: string;
+  detail?: string;
+  taskId?: string;
+  actionType?: BrowserActionType;
+}
+
+export interface PendingApprovalRequest {
+  id: string;
+  taskId: string;
+  action: ProposedAction;
+  reason: string;
+  targetUrl: string;
+  createdAt: number;
+}
+
+export interface PendingContextPreview {
+  id: string;
+  promptPreview: string;
+  targetOrigin: string;
+  dataSummary: string[];
+  createdAt: number;
+}
+
+export interface ActionHistoryRecord {
+  taskId: string;
+  actionType: BrowserActionType;
+  fingerprint: string;
+  url: string;
+  ok: boolean;
+  timestamp: number;
+}
+
+export interface AutonomousSessionState {
+  sessionId: string;
+  objective: string;
+  status: AgentSessionStatus;
+  agentMdSource: string;
+  parsedInstructions: AgentInstructions;
+  targetTabId: number | null;
+  geminiTabId: number | null;
+  plan: ExecutionPlan | null;
+  currentTaskId: string | null;
+  currentAction: ProposedAction | null;
+  pendingApproval: PendingApprovalRequest | null;
+  pendingContextPreview: PendingContextPreview | null;
+  activityLog: ActivityLogEntry[];
+  actionHistory: ActionHistoryRecord[];
+  retryCounters: Record<string, number>;
+  totalActionsExecuted: number;
+  totalGeminiRequests: number;
+  lastObservation: PageObservation | null;
+  lastSuccessfulAction: ActionExecutionResult | null;
+  recoveryNotes: string[];
+  blockerReason?: string;
+  finalSummary?: string;
+  createdAt: number;
+  updatedAt: number;
+  startedAt?: number;
+  completedAt?: number;
+}
+
+export interface BrowserTabInfo {
+  id: number;
+  url: string;
+  title: string;
+  active: boolean;
+  windowId?: number;
+  isGemini: boolean;
 }
 
 export type MessageType =
@@ -239,7 +606,31 @@ export type MessageType =
   | 'CONNECTION_STATUS'
   | 'GET_PAGE_CONTEXT'
   | 'INJECT_CONTENT_SCRIPT'
-  | 'PING';
+  | 'PING'
+  // Gemini Web Session messages
+  | 'GEMINI_CHECK_STATUS'
+  | 'GEMINI_SEND_PROMPT'
+  | 'GEMINI_CANCEL_PROMPT'
+  | 'GEMINI_NEW_CHAT'
+  | 'GEMINI_OPEN_TAB'
+  | 'GEMINI_FIND_TABS'
+  // Browser Automation Controller messages
+  | 'BROWSER_OBSERVE_PAGE'
+  | 'BROWSER_EXECUTE_ACTION'
+  | 'BROWSER_LIST_TABS'
+  // Autonomous Agent Orchestrator messages
+  | 'AGENT_START_TASK'
+  | 'AGENT_PAUSE'
+  | 'AGENT_RESUME'
+  | 'AGENT_STOP'
+  | 'AGENT_RETRY'
+  | 'AGENT_CLEAR_SESSION'
+  | 'AGENT_GET_STATE'
+  | 'AGENT_RESOLVE_APPROVAL'
+  | 'AGENT_RESOLVE_CONTEXT_PREVIEW'
+  | 'AGENT_UPDATE_AGENT_MD'
+  | 'AGENT_GET_AGENT_MD'
+  | 'AGENT_STATE_CHANGED';
 
 export interface ExtensionMessage<T = unknown> {
   type: MessageType;

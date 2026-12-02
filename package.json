@@ -1,8 +1,8 @@
 {
-  "name": "codepilot-ai",
-  "version": "1.0.0",
+  "name": "browser-automation",
+  "version": "2.0.0",
   "private": true,
-  "description": "CodePilot AI — Intelligent Chrome Extension coding companion for GUVI CodeKata and supported programming platforms with local LM Studio and cloud AI support.",
+  "description": "Browser-Automation — Local autonomous AI browser agent Chrome extension using your existing Gemini web session, agent.md planning, and GUVI CodeKata integration.",
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-extension.mjs --watch",

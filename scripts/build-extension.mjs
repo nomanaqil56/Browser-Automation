@@ -20,6 +20,12 @@ function copyStaticAssets() {
   const manifestDst = path.join(DIST_DIR, 'manifest.json');
   fs.copyFileSync(manifestSrc, manifestDst);
 
+  const agentMdSrc = path.join(ROOT_DIR, 'agent.md');
+  const agentMdDst = path.join(DIST_DIR, 'agent.md');
+  if (fs.existsSync(agentMdSrc)) {
+    fs.copyFileSync(agentMdSrc, agentMdDst);
+  }
+
   const iconsSrc = path.join(PUBLIC_DIR, 'icons');
   const iconsDst = path.join(DIST_DIR, 'icons');
   fs.mkdirSync(iconsDst, { recursive: true });
@@ -129,7 +135,7 @@ async function buildBackground(watchMode) {
   });
 }
 
-async function buildContentScript(watchMode) {
+async function buildContentScript(watchMode, entryFile, outFile, globalName) {
   return build({
     configFile: false,
     resolve: {
@@ -143,10 +149,10 @@ async function buildContentScript(watchMode) {
       sourcemap: false,
       watch: watchMode ? {} : null,
       lib: {
-        entry: path.resolve(SRC_DIR, 'content/content-script.ts'),
-        name: 'CodePilotContentScript',
+        entry: path.resolve(SRC_DIR, entryFile),
+        name: globalName,
         formats: ['iife'],
-        fileName: () => 'content-script.js',
+        fileName: () => outFile,
       },
       rollupOptions: {
         output: {
@@ -166,23 +172,25 @@ async function main() {
   await buildWorkers();
 
   if (isWatch) {
-    console.log('[CodePilot AI] Starting watch builds for sidepanel, background, and content...');
+    console.log('[Browser-Automation] Starting watch builds...');
     await Promise.all([
       buildSidePanel(true),
       buildBackground(true),
-      buildContentScript(true),
+      buildContentScript(true, 'content/content-script.ts', 'content-script.js', 'BrowserAutomationContentScript'),
+      buildContentScript(true, 'content/gemini-content.ts', 'gemini-content.js', 'BrowserAutomationGeminiScript'),
     ]);
   } else {
-    console.log('[CodePilot AI] Building extension...');
+    console.log('[Browser-Automation] Building extension...');
     await buildSidePanel(false);
     await buildBackground(false);
-    await buildContentScript(false);
+    await buildContentScript(false, 'content/content-script.ts', 'content-script.js', 'BrowserAutomationContentScript');
+    await buildContentScript(false, 'content/gemini-content.ts', 'gemini-content.js', 'BrowserAutomationGeminiScript');
     copyStaticAssets();
-    console.log('[CodePilot AI] Extension build completed -> dist/');
+    console.log('[Browser-Automation] Extension build completed -> dist/');
   }
 }
 
 main().catch((err) => {
-  console.error('[CodePilot AI] Build failed:', err);
+  console.error('[Browser-Automation] Build failed:', err);
   process.exit(1);
 });

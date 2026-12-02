@@ -1,14 +1,22 @@
 import { LANGUAGE_ALIASES, SUPPORTED_LANGUAGES } from './constants';
 import { CodePilotError } from './errors';
 import type {
+  AgentTask,
+  BrowserActionType,
   DebugResponse,
+  ElementLocator,
+  ExecutionPlan,
   ExplanationResponse,
   ExtensionMessage,
   ExtractedProblem,
   InsertCodePayload,
   MessageType,
+  ProposedAction,
   SolutionResponse,
   SupportedLanguage,
+  TaskExecutionMethod,
+  TaskPriority,
+  TaskStatus,
 } from './types';
 
 const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
@@ -28,6 +36,46 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'GET_PAGE_CONTEXT',
   'INJECT_CONTENT_SCRIPT',
   'PING',
+  'GEMINI_CHECK_STATUS',
+  'GEMINI_SEND_PROMPT',
+  'GEMINI_CANCEL_PROMPT',
+  'GEMINI_NEW_CHAT',
+  'GEMINI_OPEN_TAB',
+  'GEMINI_FIND_TABS',
+  'BROWSER_OBSERVE_PAGE',
+  'BROWSER_EXECUTE_ACTION',
+  'BROWSER_LIST_TABS',
+  'AGENT_START_TASK',
+  'AGENT_PAUSE',
+  'AGENT_RESUME',
+  'AGENT_STOP',
+  'AGENT_RETRY',
+  'AGENT_CLEAR_SESSION',
+  'AGENT_GET_STATE',
+  'AGENT_RESOLVE_APPROVAL',
+  'AGENT_RESOLVE_CONTEXT_PREVIEW',
+  'AGENT_UPDATE_AGENT_MD',
+  'AGENT_GET_AGENT_MD',
+  'AGENT_STATE_CHANGED',
+]);
+
+export const VALID_BROWSER_ACTION_TYPES: ReadonlySet<BrowserActionType> = new Set<BrowserActionType>([
+  'navigate',
+  'click',
+  'type',
+  'scroll',
+  'select_option',
+  'read_page',
+  'inspect_elements',
+  'wait_for_element',
+  'wait_for_navigation',
+  'insert_code',
+  'read_editor',
+  'read_output',
+  'capture_screenshot',
+  'complete_task',
+  'ask_user',
+  'fail_task',
 ]);
 
 export function normalizeLanguage(raw: string | null | undefined): SupportedLanguage | null {
@@ -282,6 +330,250 @@ export function validateDebugResponse(raw: unknown): DebugResponse {
     changesExplanation: Array.isArray(obj.changesExplanation)
       ? obj.changesExplanation.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [],
+  };
+}
+
+export function validateElementLocator(raw: unknown): ElementLocator | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const locator: ElementLocator = {};
+  if (typeof obj.accessibleName === 'string' && obj.accessibleName.trim()) {
+    locator.accessibleName = obj.accessibleName.trim();
+  }
+  if (typeof obj.label === 'string' && obj.label.trim()) {
+    locator.label = obj.label.trim();
+  }
+  if (typeof obj.role === 'string' && obj.role.trim()) {
+    locator.role = obj.role.trim();
+  }
+  if (typeof obj.text === 'string' && obj.text.trim()) {
+    locator.text = obj.text.trim();
+  }
+  if (typeof obj.placeholder === 'string' && obj.placeholder.trim()) {
+    locator.placeholder = obj.placeholder.trim();
+  }
+  if (typeof obj.testId === 'string' && obj.testId.trim()) {
+    locator.testId = obj.testId.trim();
+  }
+  if (typeof obj.selector === 'string' && obj.selector.trim()) {
+    locator.selector = obj.selector.trim();
+  }
+  if (typeof obj.domHint === 'string' && obj.domHint.trim()) {
+    locator.domHint = obj.domHint.trim();
+  }
+  if (typeof obj.index === 'number' && Number.isInteger(obj.index) && obj.index >= 0) {
+    locator.index = obj.index;
+  }
+  return Object.keys(locator).length > 0 ? locator : undefined;
+}
+
+export function validateProposedAction(raw: unknown, fallbackTaskId = 'task-001'): ProposedAction {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CodePilotError('AI', 'INVALID_AI_RESPONSE', 'Proposed action payload must be a JSON object.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawType = typeof obj.type === 'string' ? obj.type.trim() : '';
+  if (!VALID_BROWSER_ACTION_TYPES.has(rawType as BrowserActionType)) {
+    throw new CodePilotError(
+      'AGENT',
+      'ACTION_REJECTED',
+      `Unsupported or unsafe action type proposed: "${rawType || 'missing'}".`
+    );
+  }
+  const type = rawType as BrowserActionType;
+
+  const actionId =
+    typeof obj.actionId === 'string' && obj.actionId.trim()
+      ? obj.actionId.trim()
+      : `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const taskId =
+    typeof obj.taskId === 'string' && obj.taskId.trim()
+      ? obj.taskId.trim()
+      : fallbackTaskId;
+
+  const rationale =
+    typeof obj.rationale === 'string' && obj.rationale.trim()
+      ? obj.rationale.trim()
+      : `Execute ${type} step`;
+
+  const expectedOutcome =
+    typeof obj.expectedOutcome === 'string' && obj.expectedOutcome.trim()
+      ? obj.expectedOutcome.trim()
+      : `Action ${type} completes cleanly`;
+
+  const target = validateElementLocator(obj.target);
+  const url = typeof obj.url === 'string' && obj.url.trim() ? obj.url.trim() : undefined;
+  const text = typeof obj.text === 'string' ? obj.text : undefined;
+  const optionValue = typeof obj.optionValue === 'string' ? obj.optionValue : undefined;
+  const code = typeof obj.code === 'string' ? obj.code : undefined;
+  const language = typeof obj.language === 'string' ? normalizeLanguage(obj.language) ?? undefined : undefined;
+  const scrollDirection =
+    typeof obj.scrollDirection === 'string' &&
+    ['up', 'down', 'top', 'bottom', 'to_element'].includes(obj.scrollDirection)
+      ? (obj.scrollDirection as ProposedAction['scrollDirection'])
+      : undefined;
+  const timeoutMs =
+    typeof obj.timeoutMs === 'number' && Number.isFinite(obj.timeoutMs)
+      ? Math.max(500, Math.min(60000, Math.round(obj.timeoutMs)))
+      : undefined;
+  const riskLevel =
+    obj.riskLevel === 'high' || obj.riskLevel === 'medium' || obj.riskLevel === 'low'
+      ? obj.riskLevel
+      : undefined;
+
+  if (type === 'navigate' && (!url || !isValidHttpUrl(url))) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Navigate action requires a valid http(s) URL.');
+  }
+
+  if ((type === 'click' || type === 'wait_for_element') && !target) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', `Action "${type}" requires a target element locator.`);
+  }
+
+  if (type === 'type' && (!target || typeof text !== 'string')) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Type action requires both a target locator and text.');
+  }
+
+  if (type === 'select_option' && (!target || (!optionValue && !text))) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Select option action requires target and optionValue.');
+  }
+
+  if (type === 'insert_code' && (!code || !code.trim())) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Insert code action requires non-empty code.');
+  }
+
+  return {
+    actionId,
+    taskId,
+    type,
+    rationale,
+    target,
+    url,
+    text,
+    optionValue: optionValue ?? text,
+    scrollDirection,
+    timeoutMs,
+    code,
+    language,
+    expectedOutcome,
+    requiresApproval: obj.requiresApproval === true,
+    riskLevel,
+    resultNote: typeof obj.resultNote === 'string' ? obj.resultNote.trim() : undefined,
+  };
+}
+
+export function validateExecutionPlan(raw: unknown, fallbackObjective = ''): ExecutionPlan {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CodePilotError('AI', 'INVALID_AI_RESPONSE', 'Execution plan must be a JSON object.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
+  if (rawTasks.length === 0) {
+    throw new CodePilotError('AGENT', 'INVALID_PLAN', 'Execution plan must contain at least one task.');
+  }
+
+  const validPriorities = new Set<TaskPriority>(['high', 'medium', 'low']);
+  const validStatuses = new Set<TaskStatus>([
+    'pending',
+    'in_progress',
+    'completed',
+    'failed',
+    'blocked',
+    'skipped',
+  ]);
+  const validMethods = new Set<TaskExecutionMethod>([
+    'browser_action',
+    'gemini_reasoning',
+    'code_generation',
+    'verification',
+    'user_assisted',
+  ]);
+
+  const tasks: AgentTask[] = rawTasks.map((t, index) => {
+    const item = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim()
+        : `task-${String(index + 1).padStart(3, '0')}`;
+    const description =
+      typeof item.description === 'string' && item.description.trim()
+        ? item.description.trim()
+        : `Step ${index + 1}`;
+    const priority: TaskPriority =
+      typeof item.priority === 'string' && validPriorities.has(item.priority as TaskPriority)
+        ? (item.priority as TaskPriority)
+        : 'medium';
+    const status: TaskStatus =
+      typeof item.status === 'string' && validStatuses.has(item.status as TaskStatus)
+        ? (item.status as TaskStatus)
+        : 'pending';
+    const executionMethod: TaskExecutionMethod =
+      typeof item.executionMethod === 'string' &&
+      validMethods.has(item.executionMethod as TaskExecutionMethod)
+        ? (item.executionMethod as TaskExecutionMethod)
+        : 'browser_action';
+    const dependencies = Array.isArray(item.dependencies)
+      ? item.dependencies.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+      : [];
+    const completionCriteria =
+      typeof item.completionCriteria === 'string' && item.completionCriteria.trim()
+        ? item.completionCriteria.trim()
+        : `Task "${description}" verified complete`;
+    const rawRetry = (
+      typeof item.retryPolicy === 'object' && item.retryPolicy !== null ? item.retryPolicy : {}
+    ) as Record<string, unknown>;
+
+    return {
+      id,
+      description,
+      priority,
+      dependencies,
+      status,
+      executionMethod,
+      completionCriteria,
+      retryPolicy: {
+        maxRetries:
+          typeof rawRetry.maxRetries === 'number' && rawRetry.maxRetries >= 0
+            ? Math.min(5, Math.round(rawRetry.maxRetries))
+            : 3,
+        backoffMs:
+          typeof rawRetry.backoffMs === 'number' && rawRetry.backoffMs >= 0
+            ? Math.min(15000, Math.round(rawRetry.backoffMs))
+            : 1000,
+        attempts:
+          typeof rawRetry.attempts === 'number' && rawRetry.attempts >= 0
+            ? Math.round(rawRetry.attempts)
+            : 0,
+      },
+    };
+  });
+
+  const now = Date.now();
+  return {
+    planId:
+      typeof obj.planId === 'string' && obj.planId.trim()
+        ? obj.planId.trim()
+        : `plan-${now}`,
+    objective:
+      typeof obj.objective === 'string' && obj.objective.trim()
+        ? obj.objective.trim()
+        : fallbackObjective || 'Complete browser workflow',
+    targetWebsites: Array.isArray(obj.targetWebsites)
+      ? obj.targetWebsites.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
+    requiredResources: Array.isArray(obj.requiredResources)
+      ? obj.requiredResources.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
+    constraints: Array.isArray(obj.constraints)
+      ? obj.constraints.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
+    completionConditions: Array.isArray(obj.completionConditions)
+      ? obj.completionConditions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
+    status: 'ready',
+    tasks,
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
