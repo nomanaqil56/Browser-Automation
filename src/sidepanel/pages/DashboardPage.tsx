@@ -589,6 +589,61 @@ export function DashboardPage({
             <span className="text-slate-400">Objective:</span> {agentState.objective}
           </p>
 
+          {/* Real 4-Stage Execution Progress derived strictly from plan & activity state */}
+          {(() => {
+            const phasesSeen = new Set(agentState.activityLog.map((e) => e.phase));
+            const hasPlan = Boolean(agentState.plan);
+            const allTasksDone =
+              tasks.length > 0 &&
+              tasks.every((t) => t.status === 'completed' || t.status === 'skipped');
+            const stages = [
+              {
+                label: 'Understanding',
+                status: hasPlan || phasesSeen.has('planning') ? 'Done' : phasesSeen.has('understanding') ? 'Active' : 'Pending',
+              },
+              {
+                label: 'Planning',
+                status: hasPlan ? 'Done' : phasesSeen.has('planning') ? 'Active' : 'Pending',
+              },
+              {
+                label: 'Execution',
+                status: allTasksDone
+                  ? 'Done'
+                  : hasPlan && (isRunning || isPausedOrWaiting || agentState.totalActionsExecuted > 0)
+                    ? 'Active'
+                    : 'Pending',
+              },
+              {
+                label: 'Verification',
+                status:
+                  agentState.status === 'completed'
+                    ? 'Done'
+                    : phasesSeen.has('verifying_result') && allTasksDone
+                      ? 'Active'
+                      : 'Pending',
+              },
+            ];
+            return (
+              <div className="grid grid-cols-4 gap-1 text-[10px]">
+                {stages.map((st) => (
+                  <div
+                    key={st.label}
+                    className={`rounded border px-1.5 py-1 text-center ${
+                      st.status === 'Done'
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                        : st.status === 'Active'
+                          ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
+                          : 'border-slate-800 bg-slate-950/50 text-slate-500'
+                    }`}
+                  >
+                    <div className="font-medium truncate">{st.label}</div>
+                    <div className="text-[9px] opacity-80">{st.status}</div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
           {agentState.currentAction && (
             <div className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1.5 text-[11px] text-sky-200">
               <span className="font-semibold">Current Action:</span> {agentState.currentAction.type} —{' '}

@@ -61,7 +61,7 @@ export function exportSessionsToJson(sessions: ConversationSession[]): string {
 }
 
 export function exportSessionsToMarkdown(sessions: ConversationSession[]): string {
-  const lines: string[] = ['# CodePilot AI Conversation History', ''];
+  const lines: string[] = ['# Browser-Automation Conversation History', ''];
   for (const session of sessions) {
     lines.push(`## ${session.title}`);
     lines.push(`- Language: ${session.selectedLanguage}`);

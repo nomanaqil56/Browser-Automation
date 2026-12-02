@@ -1,4 +1,4 @@
-# CodePilot AI — Development & Environment Inspection Report
+# Browser-Automation — Development & Environment Inspection Report
 
 **Date:** 2026-12-01  
 **Workspace:** `D:\Coding\Projects\Personal Projects\Extension`  

@@ -19,7 +19,7 @@ export class CloudAIProvider implements AIProvider {
   constructor(cloudConfig: CloudProviderConfig) {
     const extraHeaders: Record<string, string> = {};
     if (cloudConfig.preset === 'openrouter') {
-      extraHeaders['X-Title'] = 'CodePilot AI';
+      extraHeaders['X-Title'] = 'Browser-Automation';
     }
     this.config = {
       mode: 'cloud',
