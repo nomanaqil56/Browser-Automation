@@ -245,7 +245,7 @@ export function DashboardPage({
   const [composerMode, setComposerMode] = useState<'agent' | 'chat'>('agent');
   const [startUrlInput, setStartUrlInput] = useState('');
   const [showComposerOptions, setShowComposerOptions] = useState(false);
-  const [showPlanDrawer, setShowPlanDrawer] = useState(true);
+  const [showPlanDrawer, setShowPlanDrawer] = useState(false);
   const [showCodingTools, setShowCodingTools] = useState(false);
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
@@ -283,11 +283,6 @@ export function DashboardPage({
   const completedCount = tasks.filter(
     (t) => t.status === 'completed' || t.status === 'skipped'
   ).length;
-  const failedCount = tasks.filter((t) => t.status === 'failed' || t.status === 'blocked').length;
-  const pendingCount = tasks.filter(
-    (t) => t.status === 'pending' || t.status === 'in_progress'
-  ).length;
-  const progressPct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
 
   const isRunning =
     agentState?.status === 'running' ||
@@ -631,29 +626,53 @@ export function DashboardPage({
               </div>
             </div>
 
-            {/* Agent Response Container */}
-            <div className={cardCls + ' space-y-2.5'}>
-              {/* Current Task Status Strip */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`h-2 w-2 rounded-full shrink-0 ${
-                      statusChip.pulse ? 'animate-agy-pulse' : ''
-                    } ${isDark ? 'bg-white' : 'bg-zinc-900'}`}
-                  />
-                  <span className="text-xs font-semibold truncate">
-                    {isRunning
-                      ? liveLabel
-                      : agentState.status === 'completed'
-                        ? 'Objective verified'
-                        : agentState.status === 'paused' || agentState.status === 'paused_ambiguous'
-                          ? 'Execution paused'
-                          : agentState.status === 'stopped'
-                            ? 'Execution stopped'
-                            : agentState.status === 'failed'
-                              ? 'Task failed'
-                              : 'Awaiting your response'}
-                  </span>
+            {/* Agent Turn: Minimal Antigravity Live Activity & Tailored Verdict */}
+            <div className="space-y-2.5 px-1">
+              {/* Compact Top Line: Live Monochrome Glowing Activity Text + Minimal Badge */}
+              <div className="flex items-start justify-between gap-2">
+                <div data-testid="live-activity-stream" className="min-w-0 flex-1 space-y-1">
+                  {(() => {
+                    const recentEvents = (agentState.events ?? []).slice(-4);
+                    const activeLine = agentState.liveStatusText || liveLabel;
+                    const previousLines = recentEvents
+                      .filter((ev) => ev.text !== activeLine)
+                      .slice(-2);
+                    return (
+                      <>
+                        {isRunning &&
+                          previousLines.map((ev) => (
+                            <div
+                              key={ev.id}
+                              className={`text-[11px] leading-snug truncate ${mutedText} opacity-75`}
+                            >
+                              {ev.text}
+                            </div>
+                          ))}
+                        {(isRunning || isPausedOrWaiting) && (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                isRunning ? 'animate-agy-pulse' : ''
+                              } ${isDark ? 'bg-white' : 'bg-zinc-900'}`}
+                            />
+                            <span
+                              className={`text-xs font-medium leading-snug ${
+                                isRunning
+                                  ? isDark
+                                    ? 'agy-live-glow-dark'
+                                    : 'agy-live-glow-light'
+                                  : isDark
+                                    ? 'text-zinc-300'
+                                    : 'text-zinc-700'
+                              }`}
+                            >
+                              {activeLine}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <span
                   data-testid="agent-status-badge"
@@ -662,116 +681,6 @@ export function DashboardPage({
                   {statusChip.label}
                 </span>
               </div>
-
-              {/* 4-Stage Lifecycle Progress Bar */}
-              {(() => {
-                const phasesSeen = new Set(agentState.activityLog.map((e) => e.phase));
-                const hasPlan = Boolean(agentState.plan);
-                const allTasksDone =
-                  tasks.length > 0 &&
-                  tasks.every((t) => t.status === 'completed' || t.status === 'skipped');
-                const stages = [
-                  {
-                    label: 'Understanding',
-                    status:
-                      hasPlan || phasesSeen.has('planning')
-                        ? 'Done'
-                        : phasesSeen.has('understanding')
-                          ? 'Active'
-                          : 'Pending',
-                  },
-                  {
-                    label: 'Planning',
-                    status: hasPlan ? 'Done' : phasesSeen.has('planning') ? 'Active' : 'Pending',
-                  },
-                  {
-                    label: 'Execution',
-                    status: allTasksDone
-                      ? 'Done'
-                      : hasPlan && (isRunning || isPausedOrWaiting || agentState.totalActionsExecuted > 0)
-                        ? 'Active'
-                        : 'Pending',
-                  },
-                  {
-                    label: 'Verification',
-                    status:
-                      agentState.status === 'completed'
-                        ? 'Done'
-                        : phasesSeen.has('verifying_result') && allTasksDone
-                          ? 'Active'
-                          : 'Pending',
-                  },
-                ];
-                return (
-                  <div className="space-y-1.5">
-                    {tasks.length > 0 && (
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={mutedText}>
-                          Progress: {completedCount}/{tasks.length} tasks ({progressPct}%)
-                        </span>
-                        <span className={`font-mono ${mutedText}`}>
-                          Actions {agentState.totalActionsExecuted} · AI {agentState.totalGeminiRequests}
-                        </span>
-                      </div>
-                    )}
-                    {tasks.length > 0 && (
-                      <div
-                        className={`w-full h-1 rounded-full overflow-hidden ${
-                          isDark ? 'bg-zinc-800' : 'bg-zinc-200'
-                        }`}
-                      >
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            isDark ? 'bg-white' : 'bg-zinc-900'
-                          }`}
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    )}
-                    <div className="grid grid-cols-4 gap-1 text-[10px]">
-                      {stages.map((st) => (
-                        <div
-                          key={st.label}
-                          className={`rounded-md border px-1.5 py-1 text-center ${
-                            st.status === 'Done'
-                              ? isDark
-                                ? 'border-zinc-600 bg-zinc-800 text-white'
-                                : 'border-zinc-800 bg-zinc-900 text-white'
-                              : st.status === 'Active'
-                                ? isDark
-                                  ? 'border-white/50 bg-zinc-900 text-zinc-100'
-                                  : 'border-zinc-600 bg-zinc-100 text-zinc-950'
-                                : isDark
-                                  ? 'border-zinc-800/80 bg-zinc-950/60 text-zinc-500'
-                                  : 'border-zinc-200 bg-zinc-50 text-zinc-400'
-                          }`}
-                        >
-                          <div className="font-medium truncate">{st.label}</div>
-                          <div className="text-[9px] opacity-75">{st.status}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Captured Screenshot Visual Inspection Preview (if enabled & captured) */}
-              {agentState.lastScreenshotDataUrl && (
-                <details
-                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                    isDark ? 'border-zinc-800 bg-zinc-950/60' : 'border-zinc-200 bg-zinc-50'
-                  }`}
-                >
-                  <summary className="cursor-pointer font-medium select-none">
-                    Latest Viewport Visual Capture
-                  </summary>
-                  <img
-                    src={agentState.lastScreenshotDataUrl}
-                    alt="Captured browser viewport state"
-                    className="mt-2 w-full rounded border border-zinc-800 object-contain max-h-40"
-                  />
-                </details>
-              )}
 
               {/* Context Sharing Preview Gate */}
               {agentState.pendingContextPreview && (
@@ -1095,115 +1004,62 @@ export function DashboardPage({
                 </div>
               )}
 
-              {/* Structured Completion Report */}
+              {/* Tailored Conversational Final Verdict (No Generic Template) */}
               {(agentState.status === 'completed' ||
                 agentState.status === 'failed' ||
                 agentState.status === 'stopped') && (
                 <div
                   data-testid="completion-report-card"
-                  className={`rounded-lg border p-2.5 space-y-1.5 text-[11px] ${
-                    agentState.status === 'completed'
-                      ? isDark
-                        ? 'border-zinc-600 bg-zinc-950 text-zinc-100'
-                        : 'border-zinc-800 bg-zinc-50 text-zinc-900'
-                      : isDark
-                        ? 'border-zinc-700 bg-zinc-950 text-zinc-300'
-                        : 'border-zinc-400 bg-zinc-100 text-zinc-800'
+                  className={`space-y-1.5 text-xs leading-relaxed ${
+                    isDark ? 'text-zinc-100' : 'text-zinc-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">
-                      {agentState.status === 'completed'
-                        ? 'Completed Report'
-                        : agentState.status === 'stopped'
-                          ? 'Execution Stopped Report'
-                          : 'Execution Failed Report'}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {agentState.executionMode && (
-                        <span
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
-                            isDark
-                              ? 'border-zinc-700 bg-zinc-900 text-zinc-300'
-                              : 'border-zinc-300 bg-white text-zinc-700'
-                          }`}
-                        >
-                          {agentState.executionMode === 'visual_computer_use' ? 'Visual OS' : 'DOM'}
-                        </span>
-                      )}
-                      {agentState.finalStatus && (
-                        <span
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
-                            isDark
-                              ? 'border-zinc-600 bg-zinc-900 text-zinc-200'
-                              : 'border-zinc-400 bg-white text-zinc-800'
-                          }`}
-                        >
-                          {agentState.finalStatus}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  {(agentState.finalVerification?.summary ?? agentState.finalSummary) && (
-                    <p className="leading-relaxed">
-                      <span className="font-semibold">Verified Summary: </span>
-                      {agentState.finalVerification?.summary ?? agentState.finalSummary}
-                    </p>
-                  )}
-                  <div className={`text-[10px] ${mutedText}`}>
-                    Accomplished: {completedCount}/{tasks.length} task(s) · Not accomplished:{' '}
-                    {failedCount + pendingCount} remaining
-                  </div>
+                  <p>
+                    {agentState.finalVerification?.summary ??
+                      agentState.finalSummary ??
+                      agentState.blockerReason ??
+                      (agentState.status === 'stopped'
+                        ? 'Stopped execution at your request.'
+                        : 'Execution finished.')}
+                  </p>
                   {agentState.finalVerification &&
                     agentState.finalVerification.remainingGaps.length > 0 && (
-                      <div className="text-[10px]">
-                        Remaining gaps: {agentState.finalVerification.remainingGaps.join('; ')}
-                      </div>
+                      <p className={`text-[11px] ${mutedText}`}>
+                        Note: {agentState.finalVerification.remainingGaps.join('; ')}
+                      </p>
                     )}
-                  {agentState.finalVerification?.evidence &&
+                  {agentState.finalVerification?.verdictStyle === 'structured' &&
+                    agentState.finalVerification.evidence &&
                     agentState.finalVerification.evidence.length > 0 && (
-                      <div className={`text-[10px] ${mutedText}`}>
-                        Evidence: {agentState.finalVerification.evidence.slice(0, 3).join(' · ')}
-                      </div>
+                      <ul className={`list-disc pl-4 space-y-0.5 text-[11px] ${mutedText}`}>
+                        {agentState.finalVerification.evidence.slice(0, 4).map((ev, i) => (
+                          <li key={i}>{ev}</li>
+                        ))}
+                      </ul>
                     )}
-                  {(() => {
-                    const visitedUrls = [
-                      ...new Set(
-                        [
-                          ...(agentState.checkpoints ?? []).map((cp) => cp.urlBefore),
-                          ...Object.values(agentState.tabObservations ?? {}).map((t) => t.url),
-                          agentState.lastObservation?.url ?? '',
-                        ].filter((u) => /^https?:\/\//i.test(u))
-                      ),
-                    ].slice(0, 4);
-                    if (visitedUrls.length === 0) return null;
-                    return (
-                      <div className={`text-[10px] truncate ${mutedText}`}>
-                        Pages inspected: {visitedUrls.join(' · ')}
-                      </div>
-                    );
-                  })()}
                 </div>
               )}
 
-              {/* Expandable Execution Plan, Task Inspector & Timeline Drawer */}
+              {/* Subtle Expandable Execution Details Disclosure */}
               <div
                 className={`rounded-lg border ${
-                  isDark ? 'border-zinc-800 bg-zinc-950/60' : 'border-zinc-200 bg-zinc-50/80'
+                  isDark ? 'border-zinc-800/70 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'
                 }`}
               >
-                <div className="flex items-center justify-between px-2.5 py-1.5">
+                <div className="flex items-center justify-between px-2.5 py-1">
                   <button
                     type="button"
                     onClick={() => setShowPlanDrawer((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium"
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium ${mutedText} hover:text-zinc-200`}
                   >
                     {showPlanDrawer ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <ChevronDown className="h-3 w-3" />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <ChevronRight className="h-3 w-3" />
                     )}
-                    <span>Execution Plan ({completedCount}/{tasks.length})</span>
+                    <span>
+                      Execution details ({completedCount}/{tasks.length})
+                    </span>
                   </button>
 
                   {showPlanDrawer && (

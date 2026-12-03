@@ -43,9 +43,8 @@ This step-by-step guide walks you through installing **Browser-Automation** (`3.
 
 ## 4. Controls & Monitoring Walkthrough
 
-- **Start:** Enter your natural-language goal in the sticky bottom composer (**Auto** mode) and press **Enter** or click **Start**. Notice the subtle glowing border around the active browser viewport while the agent inspects, clicks, types, scrolls, navigates, and verifies—and fades away automatically upon completion or idle.
-- **Monitor Progress:** Watch the status badge (`Planning`, `Running`, `Recovering`, `Needs Input`, `Paused`, `Completed`, `Stopped`), the 4-stage lifecycle track (`Understanding`, `Planning`, `Execution`, `Verification`), and expand **Execution Plan** to click any task row for its Task Inspector (expected/actual results, evidence, dependencies, recovery history).
-- **Feed vs. Timeline:** Toggle between **Feed** and **Timeline** inside **Execution Plan** to view chronological steps and durable checkpoints.
+- **Start:** Enter your natural-language goal in the sticky bottom composer (**Auto** mode) and press **Enter** or click **Start**. Your browser window and Chrome Side Panel stay visible side by side while the subtle glowing border frames the active browser viewport—and clears automatically once completed or idle.
+- **Monitor Progress:** Watch the compact glowing monochrome live activity stream (e.g., `"Analyzing the current browser..."`, `"Opening YouTube in a new tab..."`, `"Verifying playback..."`) synchronized directly with the browser viewport border. Click **Execution details** when you want to expand the collapsible step list, **Feed** / **Timeline** switcher, or task inspector, while the final answer adjusts to fit your task directly without template boilerplate.
 - **Granting Site Access:** If the agent pauses with `"Site permission is required..."`, click **Grant Access & Retry** inside the Recovery banner and allow access in Chrome's popup.
 - **Approvals & Previews:** Review cross-origin navigation, code insertion, or form actions in **User Approval Required**, then click **Approve Action** or **Decline & Pause**.
 - **Pause / Resume / Retry / Emergency Stop:** Click **Pause** to pause cleanly, **Resume** to continue safely, **Retry Current Step** to reset retries on a blocked task, or **Stop** (Emergency Stop) to halt everything immediately.
@@ -59,15 +58,15 @@ This step-by-step guide walks you through installing **Browser-Automation** (`3.
 > Only run initial acceptance tests against harmless public pages or local demo forms. Do not test with live purchases, banking, account deletions, sending messages, or graded/proctored assessments.
 
 ### TEST 1 — Basic Navigation & Research
-- **Objective:** `"Open Wikipedia, search for artificial intelligence, read the introduction, and summarize it in the agent's completion report."`
+- **Objective:** `"Open Wikipedia, search for artificial intelligence, read the introduction, and summarize it."`
 - **What to expect:**
-  1. Dashboard plans multi-step navigation, search input, read, and verification tasks.
-  2. Approve opening `https://en.wikipedia.org` when prompted (and click **Grant Access & Retry** if Wikipedia origin permission is requested).
-  3. Agent types `artificial intelligence` cleanly, reads the introduction, verifies completion, and shows a **Completed Report** summarizing what was found and which pages were inspected.
+  1. Browser window and Side Panel remain visible side by side while compact glowing activity text reports opening Wikipedia and typing the query.
+  2. Approve opening `https://en.wikipedia.org` only if origin approval is required (sites named explicitly in your prompt open directly when permitted; click **Grant Access & Retry** if Chrome host permission is needed).
+  3. Agent types `artificial intelligence` cleanly, reads the introduction, verifies completion, and replies with a concise, task-specific summary citing what was found.
 
 ### TEST 2 — Multi-Step Research
 - **Objective:** `"Research three different explanations of browser automation, collect the key points, compare them, and prepare a short report."`
-- **What to expect:** Decomposes research into sequential sub-tasks, navigates/reads sources safely with origin approvals as configured, verifies all sub-tasks finish, and presents a structured **Completed Report**.
+- **What to expect:** Decomposes research into sequential sub-tasks, navigates/reads sources safely with origin approvals as configured, verifies all sub-tasks finish, and presents a structured prose comparison tailored to the research goal.
 
 ### TEST 3 — Multi-Tab Workflow
 - **Objective:** `"Open three documentation pages about Chrome extensions, inspect their content, compare their main points, and prepare a summary."`

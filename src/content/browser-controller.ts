@@ -10,6 +10,7 @@ import type {
   ActionExecutionResult,
   ElementLocator,
   InteractiveElementDescriptor,
+  MediaPlaybackSummary,
   PageObservation,
   ProposedAction,
 } from '@/shared/types';
@@ -597,6 +598,47 @@ function computeDomSignature(
   return (hash >>> 0).toString(16);
 }
 
+function inspectMediaPlayback(doc: Document): MediaPlaybackSummary | null {
+  const videos = querySelectorAllDeep(doc, 'video') as HTMLVideoElement[];
+  const audios = querySelectorAllDeep(doc, 'audio') as HTMLAudioElement[];
+  const primary = videos[0] ?? audios[0];
+  const pauseBtn = doc.querySelector(
+    'button[aria-label*="Pause" i], .ytp-play-button[aria-label*="Pause" i], .ytp-play-button[data-title-no-tooltip="Pause"]'
+  );
+  const playBtn = doc.querySelector(
+    'button[aria-label*="Play" i], .ytp-play-button[aria-label*="Play" i], .ytp-play-button[data-title-no-tooltip="Play"]'
+  );
+
+  if (!primary && !pauseBtn && !playBtn) {
+    return null;
+  }
+
+  const titleEl = doc.querySelector(
+    'h1.ytd-watch-metadata, ytd-watch-metadata h1 yt-formatted-string, #title h1, article h1, h1'
+  );
+  const mediaTitle = (titleEl?.textContent ?? doc.title ?? '').replace(/\s+/g, ' ').trim();
+  const paused = primary ? Boolean(primary.paused) : Boolean(playBtn && !pauseBtn);
+  const ended = primary ? Boolean(primary.ended) : false;
+  const currentTime = primary && Number.isFinite(primary.currentTime) ? Number(primary.currentTime.toFixed(2)) : 0;
+  const duration = primary && Number.isFinite(primary.duration) ? Number(primary.duration.toFixed(2)) : 0;
+  const readyState = primary && Number.isFinite(primary.readyState) ? primary.readyState : 0;
+  const playing = primary
+    ? !primary.paused && !primary.ended && (primary.readyState >= 2 || primary.currentTime > 0)
+    : Boolean(pauseBtn);
+
+  return {
+    hasMedia: true,
+    playing,
+    paused,
+    ended,
+    currentTime,
+    duration,
+    readyState,
+    ...(mediaTitle ? { title: mediaTitle.slice(0, 140) } : {}),
+    controlState: pauseBtn ? 'playing' : playBtn ? 'paused' : playing ? 'playing' : 'unknown',
+  };
+}
+
 export function buildPageObservation(params: {
   doc: Document;
   url: string;
@@ -635,6 +677,7 @@ export function buildPageObservation(params: {
   const problem = adapter?.isProblemPage(doc, url) ? adapter.extractProblem(doc, url) : null;
   const editor = editorDetector.detect(adapter, doc);
   const executionOutput = adapter ? adapter.getExecutionOutput(doc) : null;
+  const media = inspectMediaPlayback(doc);
 
   return {
     tabId,
@@ -652,6 +695,7 @@ export function buildPageObservation(params: {
     problem,
     editor,
     executionOutput,
+    media,
     domSignature: computeDomSignature(
       url,
       doc.title,

@@ -46,7 +46,8 @@ export function buildVisualStepPromptText(input: VisualStepPromptInput): string 
     '{',
     '  "observation": "Concise visual description of what is currently on screen",',
     '  "target": "Visual element label or screen region",',
-    '  "action": "click | double_click | right_click | move_mouse | drag | type | press_key | hotkey | scroll | wait | focus_window | replan | ask_user | request_approval | complete | fail",',
+    '  "action": "open_tab | navigate | click | double_click | right_click | move_mouse | drag | type | press_key | hotkey | scroll | wait | focus_window | replan | ask_user | request_approval | complete | fail",',
+    '  "url": "https://... (only for open_tab or navigate)",',
     '  "location": { "x": number, "y": number },',
     '  "endLocation": { "x": number, "y": number },',
     '  "coordinateSpace": "image",',
@@ -65,11 +66,20 @@ export function buildVisualStepPromptText(input: VisualStepPromptInput): string 
     '  "requiresApproval": false',
     '}',
     '',
-    'COORDINATE RULES:',
+    'COORDINATE & WINDOW RULES:',
     `- Use pixel coordinates directly inside the attached image dimensions: width=${input.capture.imageWidth}, height=${input.capture.imageHeight} (top-left is x=0, y=0).`,
-    '- Click the visible center of buttons, links, search bars, or inputs.',
-    '- For typing into a search box or field: if the field is not clearly focused with a blinking cursor, CLICK the field first; on the next turn type text, or press Enter.',
-    '- To navigate to a new URL, click the browser address bar or use hotkey modifiers:["ctrl"], key:"l", then type URL, then Enter.',
+    ...(typeof input.capture.sidePanelWidthPx === 'number' && input.capture.sidePanelWidthPx > 0
+      ? [
+          `- IMPORTANT: The rightmost ${Math.round(
+            (input.capture.sidePanelWidthPx / Math.max(1, input.capture.screenWidth)) *
+              input.capture.imageWidth
+          )}px of the window is the docked Agent Side Panel. NEVER click inside the right Side Panel — target only the browser webpage area on the left!`,
+        ]
+      : []),
+    '- Click the visible center of buttons, links, search bars, or video cards.',
+    '- For opening a new tab or going to a site cleanly beside the Agent Panel, prefer action="open_tab" or action="navigate" with "url".',
+    '- For typing into a search box or field: if the field is not clearly focused with a blinking cursor, CLICK the field first; on the next turn type text, then press_key Enter or click Search.',
+    '- If asked to play a video, NEVER return action="complete" until the video watch page is open AND playback is actively playing (Pause control visible or timestamp advancing).',
     '',
     'SAFETY & CREDENTIAL RULES:',
     '- If the screen shows a password / OTP / MFA / login / payment / CAPTCHA barrier, set action="ask_user". For a password/credential box where the user should enter a secret safely, ALSO set isCredentialField=true, location={x,y} of the field center, and credentialPromptLabel="Password (masked)".',
@@ -106,12 +116,13 @@ export function buildVisualVerificationPromptText(input: {
   const safeUrl = sanitizeUrlForContext(input.activeTabUrl ?? '');
   return [
     'Verify from the attached browser screenshot whether the objective and ALL completion conditions are genuinely complete on screen.',
-    'If ANY required item, confirmation, search result, or expected UI change is missing or unclear in the screenshot, set objectiveCompleted=false and list concrete remainingGaps.',
+    'If the user requested video playback, check the player controls and progress indicator on screen: if paused or not yet on a watch page, set objectiveCompleted=false with remainingGaps explaining why.',
+    'Write "summary" as a natural, tailored user-facing response matching what happened (including video title or findings if visible). NEVER use generic templates like "Task completed successfully" or "Actions performed". Simple tasks deserve one crisp sentence; research tasks deserve specific findings.',
     '',
     'RETURN STRICT JSON ONLY:',
     '{',
     '  "objectiveCompleted": boolean,',
-    '  "summary": "Honest concise summary of verified state vs remaining gaps",',
+    '  "summary": "Natural task-specific response tailored to user objective and observed outcome",',
     '  "expectedResults": ["expected outcome 1"],',
     '  "actualResults": ["observed visual evidence 1"],',
     '  "evidence": ["visible proof from screenshot"],',

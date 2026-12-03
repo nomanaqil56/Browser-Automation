@@ -399,6 +399,18 @@ export interface InteractiveElementDescriptor {
   value?: string;
 }
 
+export interface MediaPlaybackSummary {
+  hasMedia: boolean;
+  playing: boolean;
+  paused: boolean;
+  ended: boolean;
+  currentTime: number;
+  duration: number;
+  readyState: number;
+  title?: string;
+  controlState?: 'playing' | 'paused' | 'unknown';
+}
+
 export interface PageObservation {
   tabId: number;
   url: string;
@@ -415,6 +427,7 @@ export interface PageObservation {
   problem?: ExtractedProblem | null;
   editor?: EditorDetectionResult | null;
   executionOutput?: ExecutionOutputResult | null;
+  media?: MediaPlaybackSummary | null;
   domSignature: string;
 }
 
@@ -585,6 +598,8 @@ export interface ScreenCaptureResult {
   screenWidth: number;
   screenHeight: number;
   dpiScale: number;
+  safeMaxScreenX?: number;
+  sidePanelWidthPx?: number;
   virtualDesktop: {
     left: number;
     top: number;
@@ -609,6 +624,8 @@ export interface ScreenCaptureResult {
 }
 
 export type VisualActionType =
+  | 'open_tab'
+  | 'navigate'
   | 'click'
   | 'double_click'
   | 'right_click'
@@ -632,6 +649,7 @@ export interface VisualProposedAction {
   observation: string;
   target: string;
   action: VisualActionType;
+  url?: string;
   location?: { x: number; y: number };
   endLocation?: { x: number; y: number };
   coordinateSpace?: 'image' | 'screen' | 'normalized';
@@ -786,12 +804,45 @@ export interface ProviderAvailabilityInfo {
 export interface FinalVerificationReport {
   objectiveCompleted: boolean;
   summary: string;
+  verdictStyle?: 'concise' | 'summary' | 'structured' | 'failure';
+  mediaVerified?: boolean;
   expectedResults?: string[];
   actualResults?: string[];
   evidence?: string[];
   remainingGaps: string[];
   recoveryHistory?: string[];
   verifiedAt: number;
+}
+
+export type ExecutionEventType =
+  | 'task_started'
+  | 'plan_created'
+  | 'browser_window_activated'
+  | 'tab_created'
+  | 'navigation_started'
+  | 'page_observed'
+  | 'analysis_started'
+  | 'target_identified'
+  | 'mouse_action_started'
+  | 'mouse_action_completed'
+  | 'keyboard_action_started'
+  | 'keyboard_action_completed'
+  | 'verification_started'
+  | 'verification_passed'
+  | 'verification_failed'
+  | 'recovery_started'
+  | 'task_completed'
+  | 'task_failed';
+
+export interface ExecutionEvent {
+  id: string;
+  type: ExecutionEventType;
+  timestamp: number;
+  text: string;
+  detail?: string;
+  taskId?: string;
+  tabId?: number;
+  status: 'active' | 'done' | 'waiting' | 'warn' | 'error';
 }
 
 export interface PendingContextPreview {
@@ -844,6 +895,8 @@ export interface AutonomousSessionState {
   companionStatus?: NativeCompanionStatus;
   visionCapability?: VisionCapabilityInfo;
   activityLog: ActivityLogEntry[];
+  events?: ExecutionEvent[];
+  liveStatusText?: string;
   actionHistory: ActionHistoryRecord[];
   checkpoints: ExecutionCheckpoint[];
   tabObservations?: Record<number, TabObservationSummary>;

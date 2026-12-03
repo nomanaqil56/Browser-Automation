@@ -74,7 +74,25 @@ export function mapVisualPointToScreen(
 
   const roundedX = Math.round(rawScreenX);
   const roundedY = Math.round(rawScreenY);
-  const clampedX = Math.max(minX + 1, Math.min(maxX - 1, roundedX));
+
+  if (
+    typeof capture.safeMaxScreenX === 'number' &&
+    capture.safeMaxScreenX > minX + 100 &&
+    roundedX > capture.safeMaxScreenX
+  ) {
+    throw new CodePilotError(
+      'AGENT',
+      'COORDINATE_OUT_OF_BOUNDS',
+      `Target X=${roundedX} falls inside the docked Agent Side Panel (viewport boundary X<=${capture.safeMaxScreenX}). Target the browser webpage on the left instead.`
+    );
+  }
+
+  const effectiveMaxX =
+    typeof capture.safeMaxScreenX === 'number' && capture.safeMaxScreenX > minX + 100
+      ? Math.min(maxX - 1, capture.safeMaxScreenX)
+      : maxX - 1;
+
+  const clampedX = Math.max(minX + 1, Math.min(effectiveMaxX, roundedX));
   const clampedY = Math.max(minY + 1, Math.min(maxY - 1, roundedY));
 
   return {
@@ -90,20 +108,24 @@ export function buildTargetWindowBounds(capture: ScreenCaptureResult): {
   width: number;
   height: number;
 } {
-  if (capture.window?.bounds) {
-    return {
-      left: capture.window.bounds.left,
-      top: capture.window.bounds.top,
-      width: capture.window.bounds.width,
-      height: capture.window.bounds.height,
-    };
-  }
-  return {
+  const base = capture.window?.bounds ?? {
     left: capture.screenLeft,
     top: capture.screenTop,
     width: capture.screenWidth,
     height: capture.screenHeight,
   };
+  if (
+    typeof capture.safeMaxScreenX === 'number' &&
+    capture.safeMaxScreenX > base.left + 120
+  ) {
+    return {
+      left: base.left,
+      top: base.top,
+      width: Math.min(base.width, capture.safeMaxScreenX - base.left),
+      height: base.height,
+    };
+  }
+  return base;
 }
 
 /**

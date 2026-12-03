@@ -71,6 +71,63 @@ export class BrowserTabController {
     throw new CodePilotError('BROWSER', 'TAB_UNAVAILABLE', 'No controllable browser tab found.');
   }
 
+  public async activateBrowserWindowForExecution(
+    tabId?: number | null
+  ): Promise<{ windowId?: number; tabId?: number }> {
+    let targetTab: chrome.tabs.Tab | null = null;
+    if (typeof tabId === 'number' && tabId > 0) {
+      targetTab = await chrome.tabs.get(tabId).catch(() => null);
+    }
+    if (!targetTab) {
+      targetTab = await this.resolveTargetTab(null).catch(() => null);
+    }
+    const windowId = targetTab?.windowId;
+
+    if (typeof targetTab?.id === 'number' && !targetTab.active) {
+      await chrome.tabs.update(targetTab.id, { active: true }).catch(() => undefined);
+    }
+    if (typeof windowId === 'number') {
+      if (chrome.windows?.update) {
+        await chrome.windows.update(windowId, { focused: true }).catch(() => undefined);
+      }
+      if (typeof chrome.sidePanel?.open === 'function') {
+        await chrome.sidePanel.open({ windowId }).catch(() => undefined);
+      }
+    }
+
+    return {
+      windowId,
+      tabId: targetTab?.id,
+    };
+  }
+
+  public async measureSidePanelInsetPx(tabId?: number | null): Promise<number> {
+    if (typeof tabId !== 'number' || tabId <= 0 || typeof chrome.scripting?.executeScript !== 'function') {
+      return 0;
+    }
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const gapCss = Math.max(0, window.outerWidth - window.innerWidth);
+          const dpr = window.devicePixelRatio || 1;
+          return {
+            insetPx: Math.round(gapCss * dpr),
+            outerPx: Math.round(window.outerWidth * dpr),
+          };
+        },
+      });
+      const metrics = results?.[0]?.result as { insetPx?: number; outerPx?: number } | undefined;
+      if (!metrics || !metrics.insetPx || !metrics.outerPx) return 0;
+      if (metrics.insetPx >= 240 && metrics.insetPx <= metrics.outerPx * 0.48) {
+        return metrics.insetPx;
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  }
+
   public async ensureContentScript(tabId: number): Promise<void> {
     try {
       const ping = (await chrome.tabs.sendMessage(tabId, { type: 'PING' })) as
@@ -282,8 +339,24 @@ export class BrowserTabController {
       if (!action.url) {
         throw new CodePilotError('VALIDATION', 'INVALID_PAYLOAD', 'open_tab action requires url.');
       }
-      const created = await chrome.tabs.create({ url: action.url, active: true });
+      let targetWindowId: number | undefined;
+      if (tabId > 0) {
+        const refTab = await chrome.tabs.get(tabId).catch(() => null);
+        targetWindowId = refTab?.windowId;
+      }
+      if (typeof targetWindowId !== 'number') {
+        const currentWin = await chrome.windows?.getLastFocused?.().catch(() => null);
+        targetWindowId = currentWin?.id;
+      }
+      const created = await chrome.tabs.create({
+        url: action.url,
+        active: true,
+        ...(typeof targetWindowId === 'number' ? { windowId: targetWindowId } : {}),
+      });
       const newTabId = created.id!;
+      if (typeof created.windowId === 'number' && chrome.windows?.update) {
+        await chrome.windows.update(created.windowId, { focused: true }).catch(() => undefined);
+      }
       const settledTab = await this.waitForNavigation(newTabId, action.timeoutMs ?? 15000).catch(
         () => created
       );
@@ -294,7 +367,7 @@ export class BrowserTabController {
         summary: `Opened new tab #${newTabId} at ${afterUrl}`,
         verifiedOutcome: Boolean(newTabId),
         stateChanged: true,
-        data: { newTargetTabId: newTabId, title: settledTab.title ?? '' },
+        data: { newTargetTabId: newTabId, windowId: created.windowId, title: settledTab.title ?? '' },
         beforeUrl: '',
         afterUrl,
         timestamp: Date.now(),

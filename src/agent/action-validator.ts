@@ -52,6 +52,28 @@ export interface ActionValidationDecision {
   approvalReason?: string;
 }
 
+export function isUrlExplicitlyRequestedByObjective(
+  targetUrl: string,
+  objective?: string
+): boolean {
+  if (!objective || !objective.trim()) return false;
+  try {
+    const parsed = new URL(targetUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const lowerObj = objective.toLowerCase();
+    if (lowerObj.includes(parsed.origin.toLowerCase()) || lowerObj.includes(host)) {
+      return true;
+    }
+    const primaryLabel = host.split('.')[0] ?? '';
+    if (primaryLabel.length >= 3 && new RegExp(`\\b${primaryLabel}\\b`, 'i').test(lowerObj)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function matchesOriginPattern(url: string, pattern: string): boolean {
   const trimmed = pattern.trim();
   if (!trimmed) return false;
@@ -134,6 +156,7 @@ export function validateActionPolicy(params: {
   currentObservation: PageObservation | null;
   instructions: AgentInstructions;
   settings: ExtensionSettings;
+  objective?: string;
 }): ActionValidationDecision {
   const action = validateProposedAction(params.rawAction, params.fallbackTaskId);
   const { currentObservation, instructions, settings } = params;
@@ -193,10 +216,15 @@ export function validateActionPolicy(params: {
       instructions.browserPermissions.allowedOrigins
     );
 
+    const requestedByUser = isUrlExplicitlyRequestedByObjective(action.url, params.objective);
+    const requiresDefaultNavApproval =
+      (instructions.browserPermissions.requireApprovalActions.includes(action.type) ||
+        instructions.browserPermissions.requireApprovalActions.includes('navigate')) &&
+      !requestedByUser;
+
     if (
       settings.agent.requireApprovalForNavigation ||
-      instructions.browserPermissions.requireApprovalActions.includes(action.type) ||
-      instructions.browserPermissions.requireApprovalActions.includes('navigate') ||
+      requiresDefaultNavApproval ||
       (!sameOriginAsCurrent && !listedInAgentAllowed)
     ) {
       requiresApproval = true;

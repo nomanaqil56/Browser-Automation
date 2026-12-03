@@ -44,6 +44,26 @@
   animation: agy-pulse-soft 1.8s ease-in-out infinite;
 }
 
+@keyframes agy-text-shimmer {
+  0%, 100% {
+    color: #a1a1aa;
+    text-shadow: 0 0 8px rgba(255, 255, 255, 0.08);
+  }
+  50% {
+    color: #ffffff;
+    text-shadow: 0 0 14px rgba(255, 255, 255, 0.34);
+  }
+}
+
+.agy-live-glow-dark {
+  animation: agy-text-shimmer 2.1s ease-in-out infinite;
+}
+
+.agy-live-glow-light {
+  color: #18181b;
+  text-shadow: 0 0 10px rgba(24, 24, 27, 0.16);
+}
+
 .animate-agy-enter {
   animation: agy-fade-up 180ms ease-out;
 }

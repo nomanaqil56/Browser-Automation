@@ -11,6 +11,7 @@ let aiEndpoint = '';
 let targetAppUrl = '';
 let complexAppUrl = '';
 let docsSourceUrl = '';
+let youtubeBaseUrl = '';
 
 function buildMockGeminiWebHtml(): string {
   return `<!doctype html>
@@ -213,6 +214,102 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (req.url === '/youtube') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>YouTube</title></head>
+          <body style="font-family: sans-serif; padding: 16px;">
+            <header>
+              <h1>YouTube</h1>
+              <form id="yt-search-form">
+                <input id="yt-search-input" name="search_query" type="text" aria-label="Search" placeholder="Search" />
+                <button id="yt-search-btn" type="button" aria-label="Search">Search</button>
+              </form>
+            </header>
+            <script>
+              document.getElementById('yt-search-btn').addEventListener('click', () => {
+                const q = encodeURIComponent(document.getElementById('yt-search-input').value || '');
+                location.href = '/youtube-results?search_query=' + q;
+              });
+            </script>
+          </body>
+        </html>`);
+      return;
+    }
+
+    if (req.url?.startsWith('/youtube-results')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>Blender 3D modeling - YouTube</title></head>
+          <body style="font-family: sans-serif; padding: 16px;">
+            <main>
+              <h1>Search results</h1>
+              <article>
+                <a id="video-title" href="/youtube-watch?v=blender3d" aria-label="Blender 3D Modeling for Complete Beginners">
+                  Blender 3D Modeling for Complete Beginners
+                </a>
+              </article>
+              <article>
+                <a href="/youtube-watch?v=other">Unrelated Cooking Clip</a>
+              </article>
+            </main>
+          </body>
+        </html>`);
+      return;
+    }
+
+    if (req.url?.startsWith('/youtube-watch')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>Blender 3D Modeling for Complete Beginners - YouTube</title></head>
+          <body style="font-family: sans-serif; padding: 16px;">
+            <main>
+              <video id="player" width="480" height="270" muted playsinline style="background:#111;display:block;"></video>
+              <h1 class="ytd-watch-metadata">Blender 3D Modeling for Complete Beginners</h1>
+              <div style="margin-top:8px;">
+                <button id="yt-play-toggle" type="button" class="ytp-play-button" aria-label="Pause (k)">Pause</button>
+                <span id="yt-time">0:00</span>
+              </div>
+            </main>
+            <script>
+              (function () {
+                const canvas = document.createElement('canvas');
+                canvas.width = 320;
+                canvas.height = 180;
+                const ctx = canvas.getContext('2d');
+                let frame = 0;
+                setInterval(() => {
+                  frame += 1;
+                  ctx.fillStyle = '#18181b';
+                  ctx.fillRect(0, 0, 320, 180);
+                  ctx.fillStyle = '#fafafa';
+                  ctx.font = '16px sans-serif';
+                  ctx.fillText('Blender 3D frame #' + frame, 24, 90);
+                }, 80);
+                const video = document.getElementById('player');
+                const btn = document.getElementById('yt-play-toggle');
+                const timeEl = document.getElementById('yt-time');
+                video.srcObject = canvas.captureStream(15);
+                video.play().catch(() => {});
+                setInterval(() => {
+                  timeEl.textContent = video.currentTime.toFixed(1) + 's';
+                  btn.setAttribute('aria-label', video.paused ? 'Play (k)' : 'Pause (k)');
+                  btn.textContent = video.paused ? 'Play' : 'Pause';
+                }, 100);
+                btn.addEventListener('click', () => {
+                  if (video.paused) video.play();
+                  else video.pause();
+                });
+              })();
+            </script>
+          </body>
+        </html>`);
+      return;
+    }
+
     if (req.url === '/docs-source') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
@@ -323,6 +420,7 @@ test.beforeAll(async () => {
           data: [
             { id: 'qwen2.5-coder-7b-instruct', owned_by: 'lm-studio' },
             { id: 'qwen3.5-9b', owned_by: 'lm-studio' },
+            { id: 'qwen2.5-vl-7b-instruct', owned_by: 'lm-studio' },
           ],
         })
       );
@@ -338,6 +436,59 @@ test.beforeAll(async () => {
         messages?: Array<{ role: string; content: string }>;
       };
       const promptText = (body.messages ?? []).map((m) => m.content).join('\n');
+
+      if (promptText.includes('search for a video about Blender 3D modeling')) {
+        let replyObj: Record<string, unknown>;
+        const obs = promptText.split('CURRENT MINIMAL OBSERVATION:').pop() || '';
+        if (promptText.includes('Phase A Understanding')) {
+          replyObj = {
+            objective: 'Open a new tab, go to YouTube, search for a video about Blender 3D modeling, select a relevant video, and play it.',
+            completionConditions: ['YouTube search submitted', 'Blender video selected', 'Playback advancing'],
+            tasks: [
+              { id: 'task-yt1', description: 'Open YouTube in a new tab', priority: 'high', dependencies: [], executionMethod: 'browser_action', completionCriteria: 'YouTube loaded' },
+              { id: 'task-yt2', description: 'Search for Blender 3D modeling', priority: 'high', dependencies: ['task-yt1'], executionMethod: 'browser_action', completionCriteria: 'Search results shown' },
+              { id: 'task-yt3', description: 'Select relevant video and verify playback', priority: 'high', dependencies: ['task-yt2'], executionMethod: 'browser_action', completionCriteria: 'Video playing cleanly' },
+            ],
+          };
+        } else if (promptText.includes('Verify whether the overall user objective')) {
+          const isPlaying = promptText.includes('playing=true');
+          replyObj = {
+            objectiveCompleted: isPlaying,
+            summary: isPlaying
+              ? 'Opened YouTube in a new tab, searched for "Blender 3D modeling", selected "Blender 3D Modeling for Complete Beginners", and confirmed that playback started.'
+              : 'Video page did not start active playback.',
+            evidence: isPlaying ? ['Media playback verified active on watch page'] : [],
+            remainingGaps: isPlaying ? [] : ['Video playback has not started yet'],
+          };
+        } else if (promptText.includes('CURRENT TASK (task-yt1)')) {
+          if (obs.includes('/youtube')) {
+            replyObj = { taskId: 'task-yt1', type: 'complete_task', rationale: 'YouTube opened in new tab', expectedOutcome: 'Ready to search' };
+          } else {
+            replyObj = { taskId: 'task-yt1', type: 'open_tab', url: `${youtubeBaseUrl}/youtube`, rationale: 'Open YouTube in a new browser tab', expectedOutcome: 'YouTube loads' };
+          }
+        } else if (promptText.includes('CURRENT TASK (task-yt2)')) {
+          if (obs.includes('/youtube-results')) {
+            replyObj = { taskId: 'task-yt2', type: 'complete_task', rationale: 'Search results loaded', expectedOutcome: 'Results visible' };
+          } else if (promptText.includes('LAST ACTION RESULT: type -> ok=true')) {
+            replyObj = { taskId: 'task-yt2', type: 'click', target: { accessibleName: 'Search', role: 'button' }, rationale: 'Submit search query', expectedOutcome: 'Search results appear' };
+          } else {
+            replyObj = { taskId: 'task-yt2', type: 'type', target: { placeholder: 'Search' }, text: 'Blender 3D modeling', rationale: 'Enter Blender 3D modeling in search input', expectedOutcome: 'Search bar holds query' };
+          }
+        } else if (promptText.includes('CURRENT TASK (task-yt3)')) {
+          if (obs.includes('/youtube-watch') && obs.includes('playing=true')) {
+            replyObj = { taskId: 'task-yt3', type: 'complete_task', rationale: 'Video playback active on watch page', expectedOutcome: 'Done' };
+          } else if (obs.includes('/youtube-watch')) {
+            replyObj = { taskId: 'task-yt3', type: 'click', target: { accessibleName: 'Play (k)' }, rationale: 'Start playback', expectedOutcome: 'Playback active' };
+          } else {
+            replyObj = { taskId: 'task-yt3', type: 'click', target: { text: 'Blender 3D Modeling for Complete Beginners' }, rationale: 'Select relevant Blender 3D modeling video', expectedOutcome: 'Video watch page opens' };
+          }
+        } else {
+          replyObj = { taskId: 'task-yt3', type: 'complete_task', rationale: 'Done', expectedOutcome: 'Done' };
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ model: body.model, choices: [{ message: { content: JSON.stringify(replyObj) } }] }));
+        return;
+      }
 
       if (promptText.includes('Complex DOM and multi-tab research')) {
         let replyObj: Record<string, unknown>;
@@ -534,6 +685,7 @@ test.beforeAll(async () => {
       targetAppUrl = `http://127.0.0.1:${addr.port}/demo-workflow`;
       complexAppUrl = `http://127.0.0.1:${addr.port}/complex-app`;
       docsSourceUrl = `http://127.0.0.1:${addr.port}/docs-source`;
+      youtubeBaseUrl = `http://127.0.0.1:${addr.port}`;
       resolve();
     });
   });
@@ -884,8 +1036,9 @@ test('automates Shadow DOM, same-origin iframe, ARIA combobox, ambiguous disambi
     await expect(complexPage.locator('#prio-btn')).toHaveText('High');
     await expect(complexPage.locator('#comp-summary')).toHaveValue('Latency: 12ms');
 
-    // Verify new Dashboard Completion Report, Task Inspector & Timeline UI
+    // Verify Dashboard tailored response & expandable Execution details drawer
     await expect(sidePanelPage.getByTestId('completion-report-card')).toContainText('Verified Pro Tier, Shadow DOM');
+    await sidePanelPage.getByRole('button', { name: /Execution details/i }).click();
     await sidePanelPage.getByRole('button', { name: /Select Continue in Pro Tier/i }).click();
     await expect(sidePanelPage.getByTestId('task-inspector-task-c1')).toContainText('Pro Tier verified');
     await sidePanelPage.getByRole('button', { name: /Timeline \(/i }).click();
@@ -967,6 +1120,98 @@ test('verifies Google Gemini API vision preset, non-vision warning, companion in
       });
     }, demoTab!.id!);
     await expect(overlay).toHaveCount(0);
+  } finally {
+    await context.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('opens new tab, navigates to YouTube, searches Blender 3D modeling, plays video, shows live glowing activity, and returns tailored verdict in Chromium', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-auto-youtube-e2e-'));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    headless: false,
+    args: [
+      `--disable-extensions-except=${DIST_DIR}`,
+      `--load-extension=${DIST_DIR}`,
+      '--headless=new',
+    ],
+  });
+
+  try {
+    let serviceWorker = context.serviceWorkers()[0];
+    if (!serviceWorker) {
+      serviceWorker = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    }
+    const extensionId = new URL(serviceWorker.url()).host;
+
+    const initialPage = await context.newPage();
+    await initialPage.goto(targetAppUrl, { waitUntil: 'load' });
+
+    const sidePanelPage = await context.newPage();
+    await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await expect(sidePanelPage.getByRole('heading', { name: 'BROWSER-AUTOMATION' })).toBeVisible();
+
+    // Configure agent.md cleanly so localhost navigation doesn't interrupt test flow
+    await sidePanelPage.getByRole('button', { name: 'agent.md', exact: true }).click();
+    const mdEditor = sidePanelPage.getByLabel('agent.md editor');
+    const mdText = await mdEditor.inputValue();
+    await mdEditor.fill(mdText.replace('require_approval_actions: navigate, insert_code', 'require_approval_actions: insert_code'));
+    await sidePanelPage.getByRole('button', { name: /Save agent\.md/i }).click();
+
+    await sidePanelPage.getByRole('button', { name: 'Settings' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Local AI' }).click();
+    await sidePanelPage.getByPlaceholder('http://127.0.0.1:1234/v1').fill(aiEndpoint);
+    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-vl-7b-instruct').fill('qwen2.5-vl-7b-instruct');
+    await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
+    await expect(sidePanelPage.getByRole('button', { name: 'AI Status: Connected' })).toBeVisible({ timeout: 10000 });
+
+    await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
+    await sidePanelPage.getByRole('button', { name: 'Refresh Tabs' }).click();
+    const targetTabSelect = sidePanelPage.getByLabel('Target Browser Tab');
+    const initialOpt = await targetTabSelect.locator('option', { hasText: 'Demo Automation App' }).getAttribute('value');
+    if (initialOpt) {
+      await targetTabSelect.selectOption(initialOpt);
+    }
+
+    await sidePanelPage
+      .getByLabel('Autonomous task objective')
+      .fill(
+        'Open a new tab, go to YouTube, search for a video about Blender 3D modeling, select a relevant video, and play it.'
+      );
+    await sidePanelPage.getByRole('button', { name: 'Start', exact: true }).click();
+
+    // Live glowing monochrome text appears during active execution
+    await expect(sidePanelPage.getByTestId('live-activity-stream')).toBeVisible({ timeout: 10000 });
+
+    // Agent completes execution & verifies playback
+    await expect(sidePanelPage.getByTestId('agent-status-badge')).toHaveText('Completed', {
+      timeout: 30000,
+    });
+
+    // Confirm a new YouTube watch tab opened cleanly in Chromium and playback actually started & advanced
+    const watchPage = context.pages().find((p) => p.url().includes('/youtube-watch'));
+    expect(watchPage).toBeDefined();
+    const playbackStats = await watchPage!.evaluate(async () => {
+      const vid = document.getElementById('player') as HTMLVideoElement;
+      const t1 = vid.currentTime;
+      await new Promise((r) => setTimeout(r, 400));
+      const t2 = vid.currentTime;
+      return { paused: vid.paused, t1, t2 };
+    });
+    expect(playbackStats.paused).toBe(false);
+    expect(playbackStats.t2).toBeGreaterThan(playbackStats.t1);
+
+    // Viewport glow auto-clears after completion
+    await expect(watchPage!.locator('#__browser_automation_viewport_overlay__')).toHaveCount(0, {
+      timeout: 6000,
+    });
+
+    // Final verdict is tailored to the YouTube task (no generic template)
+    const finalVerdict = sidePanelPage.getByTestId('completion-report-card');
+    await expect(finalVerdict).toContainText('Blender 3D Modeling for Complete Beginners');
+    await expect(finalVerdict).toContainText('playback started');
+    await expect(finalVerdict).not.toContainText('Completed Report');
+    await expect(finalVerdict).not.toContainText('Accomplished:');
   } finally {
     await context.close();
     fs.rmSync(userDataDir, { recursive: true, force: true });

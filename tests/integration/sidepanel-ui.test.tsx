@@ -340,7 +340,8 @@ describe('Side Panel React UI Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /Approve Fallback & Continue/i }));
     expect(onResolveFallback).toHaveBeenCalledWith(true);
 
-    // Click task row to expand Task Inspector
+    // Expand Execution details and click task row to inspect Task Inspector
+    fireEvent.click(screen.getByRole('button', { name: /Execution details/i }));
     fireEvent.click(screen.getByText(/Verify complex UI state/i));
     expect(screen.getByTestId('task-inspector-task-001')).toHaveTextContent('Confirmed UI render');
 

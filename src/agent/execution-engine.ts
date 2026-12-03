@@ -1,3 +1,11 @@
+import {
+  createExecutionEvent,
+  describeActionEventText,
+  formatFriendlyHost,
+  mapEventToViewportIndicator,
+  type ExecutionEventInput,
+} from '@/agent/event-stream';
+import { buildTaskSpecificVerdict } from '@/agent/final-response-generator';
 import { parseAgentMarkdown } from '@/agent/agent-md-parser';
 import { isRestrictedBrowserUrl } from '@/background/permissions';
 import { classifyActionCategory, validateActionPolicy } from '@/agent/action-validator';
@@ -19,7 +27,6 @@ import {
   ComputerUseEngine,
   computeVisualActionFingerprint,
   isHighRiskVisualAction,
-  mapVisualActionToViewportPhase,
   mapVisualToProposedAction,
   maskVisualActionForDisplay,
   NativeCompanionBridge,
@@ -117,6 +124,90 @@ export class AutonomousExecutionEngine {
       };
     }
     await this.deps.tabController.setViewportActivity(tabId, payload).catch(() => undefined);
+  }
+
+  private async emitExecutionEvent(
+    input: ExecutionEventInput,
+    options?: { syncViewport?: boolean; persist?: boolean }
+  ): Promise<void> {
+    if (!this.state) return;
+    const evt = createExecutionEvent({
+      ...input,
+      tabId: input.tabId ?? this.state.targetTabId ?? undefined,
+    });
+    const nextEvents = [...(this.state.events ?? []), evt].slice(-60);
+    this.state = {
+      ...this.state,
+      events: nextEvents,
+      liveStatusText: evt.text,
+      updatedAt: Date.now(),
+    };
+    if (options?.syncViewport !== false) {
+      await this.emitViewportActivity(mapEventToViewportIndicator(evt), evt.tabId);
+    }
+    if (options?.persist !== false) {
+      await this.persistState();
+    }
+  }
+
+  private async verifyMediaPlaybackIfRequired(
+    objective: string,
+    currentObservation: PageObservation | null
+  ): Promise<{ observation: PageObservation | null; playbackGap?: string }> {
+    const wantsPlayback =
+      /\b(play|playback)\b/i.test(objective) &&
+      /\b(youtube|video|tutorial|media)\b/i.test(objective);
+    if (!wantsPlayback || typeof this.state?.targetTabId !== 'number') {
+      return { observation: currentObservation };
+    }
+
+    const targetTabId = this.state.targetTabId;
+    const obs = await this.deps.tabController
+      .observePage(
+        targetTabId,
+        this.state.parsedInstructions.aiCommunicationRules.maxContextChars
+      )
+      .catch(() => currentObservation);
+    if (obs && this.state) {
+      this.state = { ...this.state, lastObservation: obs };
+    }
+    if (!obs?.media?.hasMedia) {
+      return {
+        observation: obs,
+        playbackGap: 'No active video player detected on the current page yet.',
+      };
+    }
+
+    const firstTime = obs.media.currentTime;
+    await new Promise((r) => setTimeout(r, 750));
+
+    const refreshed = await this.deps.tabController
+      .observePage(
+        targetTabId,
+        this.state.parsedInstructions.aiCommunicationRules.maxContextChars
+      )
+      .catch(() => obs);
+
+    const mediaAfter = refreshed?.media;
+    const isPlaying = Boolean(
+      mediaAfter &&
+        !mediaAfter.paused &&
+        !mediaAfter.ended &&
+        (mediaAfter.currentTime > firstTime + 0.05 || mediaAfter.playing)
+    );
+
+    if (refreshed && this.state) {
+      this.state = { ...this.state, lastObservation: refreshed };
+    }
+
+    if (!isPlaying) {
+      return {
+        observation: refreshed ?? obs,
+        playbackGap:
+          'Video player is open, but playback has not started (player is still paused). Start playback and verify currentTime advances.',
+      };
+    }
+    return { observation: refreshed ?? obs };
   }
 
   constructor(deps: ExecutionEngineDeps) {
@@ -781,6 +872,8 @@ export class AutonomousExecutionEngine {
       pendingProviderFallback: null,
       activeReasoningMode: settings.ai.mode,
       activityLog: [],
+      events: [],
+      liveStatusText: 'Analyzing the current browser...',
       actionHistory: [],
       checkpoints: [],
       tabObservations: {},
@@ -797,6 +890,12 @@ export class AutonomousExecutionEngine {
       updatedAt: now,
       startedAt: now,
     };
+
+    await this.emitExecutionEvent({
+      type: 'task_started',
+      text: 'Analyzing the current browser...',
+      taskId: 'planning',
+    });
 
     await this.logActivity({
       phase: 'understanding',
@@ -821,6 +920,7 @@ export class AutonomousExecutionEngine {
         currentObservation: null,
         instructions: parsedInstructions,
         settings,
+        objective: this.state.objective,
       });
       if (!decision.requiresApproval) {
         if (typeof resolvedTargetTabId === 'number') {
@@ -1037,16 +1137,29 @@ export class AutonomousExecutionEngine {
         return;
       }
 
+      // Ensure target browser window and side panel remain visible side-by-side before inspecting
+      const winInfo = await this.deps.tabController
+        .activateBrowserWindowForExecution(this.state.targetTabId)
+        .catch(() => ({}));
+      if (winInfo && typeof (winInfo as { tabId?: number }).tabId === 'number' && this.state.targetTabId == null) {
+        this.state = { ...this.state, targetTabId: (winInfo as { tabId?: number }).tabId ?? null };
+      }
+      await this.emitExecutionEvent({
+        type: 'browser_window_activated',
+        text: 'Keeping browser visible beside agent panel...',
+        taskId: 'planning',
+      });
+
       // Inspect initial target page observation (plus visual screen if in visual mode)
       let initialObservation: PageObservation | null = null;
       if (typeof this.state.targetTabId === 'number') {
-        await this.emitViewportActivity({
-          status: 'active',
-          phase: this.state.executionMode === 'visual_computer_use' ? 'observing' : 'inspecting',
-          label:
+        await this.emitExecutionEvent({
+          type: 'page_observed',
+          text:
             this.state.executionMode === 'visual_computer_use'
-              ? 'Observing browser screen...'
+              ? 'Observing browser viewport...'
               : 'Inspecting active browser tab...',
+          taskId: 'planning',
         });
         await this.logActivity({
           phase:
@@ -1121,6 +1234,11 @@ export class AutonomousExecutionEngine {
         status: 'running',
         plan: readyPlan,
       };
+      await this.emitExecutionEvent({
+        type: 'plan_created',
+        text: `Planned ${readyPlan.tasks.length} step${readyPlan.tasks.length === 1 ? '' : 's'} for your request...`,
+        taskId: 'planning',
+      });
       await this.logActivity({
         phase: 'planning',
         level: 'success',
@@ -1206,10 +1324,13 @@ export class AutonomousExecutionEngine {
         }
       }
 
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: 'inspecting',
-        label: `Inspecting page for ${nextTask.id}...`,
+      await this.emitExecutionEvent({
+        type: 'page_observed',
+        text:
+          typeof this.state.targetTabId === 'number'
+            ? `Observing ${formatFriendlyHost(this.state.lastObservation?.url)}...`
+            : 'Checking browser tabs...',
+        taskId: nextTask.id,
       });
       await this.logActivity({
         phase: 'inspecting_page',
@@ -1290,10 +1411,10 @@ export class AutonomousExecutionEngine {
       if (this.state.status !== 'running' || this.runAbortController?.signal.aborted) break;
 
       // 2. THINK (consult Gemini / AI provider for next single validated action)
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: 'analyzing',
-        label: `Analyzing next step for ${nextTask.id}...`,
+      await this.emitExecutionEvent({
+        type: 'analysis_started',
+        text: `Analyzing next step (${nextTask.description.slice(0, 44)})...`,
+        taskId: nextTask.id,
       });
       await this.logActivity({
         phase: 'connecting_gemini',
@@ -1341,6 +1462,7 @@ export class AutonomousExecutionEngine {
         currentObservation: observation,
         instructions: this.state.parsedInstructions,
         settings,
+        objective: this.state.objective,
       });
       const action = decision.action;
       this.state = { ...this.state, currentAction: action };
@@ -1576,28 +1698,24 @@ export class AutonomousExecutionEngine {
       };
       await this.persistState();
 
-      const activityPhase =
-        action.type === 'click'
-          ? 'clicking'
-          : action.type === 'type'
-            ? 'typing'
-            : action.type === 'scroll'
-              ? 'scrolling'
-              : action.type === 'navigate' || action.type === 'open_tab'
-                ? 'navigating'
-                : action.type === 'read_page' || action.type === 'inspect_elements'
-                  ? 'inspecting'
-                  : 'executing';
       const targetHint =
         action.target?.accessibleName ??
         action.target?.label ??
         action.target?.text ??
         action.url ??
         action.type;
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: activityPhase,
-        label: `${action.type}: ${String(targetHint).slice(0, 42)}`,
+      const actionEvt = describeActionEventText({
+        actionType: action.type,
+        targetLabel: String(targetHint),
+        url: action.url,
+        text: action.text,
+        key: action.key,
+        objective: this.state.objective,
+      });
+      await this.emitExecutionEvent({
+        type: actionEvt.type,
+        text: actionEvt.text,
+        taskId: nextTask.id,
       });
 
       await this.logActivity({
@@ -1618,10 +1736,14 @@ export class AutonomousExecutionEngine {
       });
 
       // 5. VERIFY & RECORD
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: 'verifying',
-        label: `Verifying ${action.type} result...`,
+      await this.emitExecutionEvent({
+        type:
+          action.type === 'type' || action.type === 'press_key'
+            ? 'keyboard_action_completed'
+            : 'mouse_action_completed',
+        text: execResult.summary,
+        taskId: nextTask.id,
+        status: execResult.ok ? 'done' : 'warn',
       });
       await this.recordActionOutcome(action, execResult, settings, checkpoint.checkpointId);
     }
@@ -1747,17 +1869,19 @@ export class AutonomousExecutionEngine {
       }
     }
 
-    await this.emitViewportActivity({
-      status: 'active',
-      phase: 'verifying',
-      label: 'Verifying final objective completion...',
+    await this.emitExecutionEvent({
+      type: 'verification_started',
+      text: /\b(play|playback|video|youtube)\b/i.test(this.state.objective)
+        ? 'Verifying playback...'
+        : 'Verifying outcome...',
+      taskId: 'verification',
     });
-    await this.logActivity({
-      phase: 'verifying_result',
-      level: 'info',
-      title: 'Verifying final objective completion',
-      settings,
-    });
+
+    const playbackCheck = await this.verifyMediaPlaybackIfRequired(
+      this.state.objective,
+      finalObservation
+    );
+    finalObservation = playbackCheck.observation;
 
     if (!this.state?.plan) return;
     const activePlan = this.state.plan;
@@ -1787,9 +1911,14 @@ export class AutonomousExecutionEngine {
       });
       const parsed = parseVerificationFromGeminiResponse(verifyRaw);
       const latestPlan = this.state?.plan ?? activePlan;
-      completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
+      remainingGaps = playbackCheck.playbackGap
+        ? [playbackCheck.playbackGap, ...parsed.remainingGaps]
+        : parsed.remainingGaps;
+      completed =
+        parsed.objectiveCompleted &&
+        isPlanComplete(latestPlan) &&
+        !playbackCheck.playbackGap;
       summary = parsed.summary;
-      remainingGaps = parsed.remainingGaps;
       expectedResults =
         parsed.expectedResults.length > 0
           ? parsed.expectedResults
@@ -1904,6 +2033,22 @@ export class AutonomousExecutionEngine {
 
     if (!this.state) return;
     const planForUpdate = this.state.plan ?? activePlan;
+    const verdict = buildTaskSpecificVerdict({
+      objective: this.state.objective,
+      completed,
+      partial:
+        !completed &&
+        planForUpdate.tasks.some((t) => t.status === 'completed') &&
+        remainingGaps.length > 0 &&
+        Boolean(finalObservation?.media?.playing || (this.state.totalActionsExecuted ?? 0) > 0),
+      aiSummary: summary,
+      plan: planForUpdate,
+      observation: finalObservation,
+      actionHistory: this.state.actionHistory,
+      remainingGaps,
+      blockerReason: completed ? undefined : remainingGaps[0] ?? summary,
+      tabObservations: this.state.tabObservations,
+    });
 
     this.state = {
       ...this.state,
@@ -1914,10 +2059,12 @@ export class AutonomousExecutionEngine {
           : 'COMPLETED'
         : 'FAILED',
       completedAt: completed ? Date.now() : undefined,
-      finalSummary: summary,
+      finalSummary: verdict.summary,
       finalVerification: {
         objectiveCompleted: completed,
-        summary,
+        summary: verdict.summary,
+        verdictStyle: verdict.verdictStyle,
+        mediaVerified: Boolean(finalObservation?.media?.playing),
         expectedResults,
         actualResults,
         evidence,
@@ -1925,7 +2072,7 @@ export class AutonomousExecutionEngine {
         recoveryHistory: this.state.recoveryNotes,
         verifiedAt: Date.now(),
       },
-      blockerReason: completed ? undefined : summary,
+      blockerReason: completed ? undefined : verdict.summary,
       plan: {
         ...planForUpdate,
         status: completed ? 'completed' : planForUpdate.status,
@@ -1934,16 +2081,12 @@ export class AutonomousExecutionEngine {
       currentAction: null,
     };
 
-    await this.emitViewportActivity(
-      completed
-        ? {
-            status: 'completed',
-            phase: 'completed',
-            label: 'Objective verified complete',
-            autoHideMs: 1800,
-          }
-        : { status: 'failed', phase: 'failed', label: 'Verification requires review', autoHideMs: 3200 }
-    );
+    await this.emitExecutionEvent({
+      type: completed ? 'task_completed' : 'task_failed',
+      text: verdict.summary,
+      taskId: 'verification',
+      status: completed ? 'done' : 'error',
+    });
 
     await this.logActivity({
       phase: completed ? 'completed' : 'recovering',
@@ -2057,11 +2200,15 @@ export class AutonomousExecutionEngine {
           ? await chrome.tabs?.get?.(this.state.targetTabId).catch(() => null)
           : null;
 
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: 'observing',
-        label: `Observing screen for ${nextTask.id}...`,
+      await this.emitExecutionEvent({
+        type: 'page_observed',
+        text: `Observing ${formatFriendlyHost(tabInfo?.url ?? this.state.lastObservation?.url)}...`,
+        taskId: nextTask.id,
       });
+
+      const panelInsetPx = await this.deps.tabController
+        .measureSidePanelInsetPx(this.state.targetTabId)
+        .catch(() => 0);
 
       let capture: ScreenCaptureResult;
       try {
@@ -2069,6 +2216,7 @@ export class AutonomousExecutionEngine {
           titleHint: tabInfo?.title ?? this.state.lastObservation?.title,
           fastMode: useFastMode,
           focusFirst: stepIndex === 0,
+          sidePanelWidthPx: panelInsetPx,
         });
         this.lastVisualCapture = capture;
         stepIndex += 1;
@@ -2077,10 +2225,10 @@ export class AutonomousExecutionEngine {
         break;
       }
 
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: 'analyzing',
-        label: `Analyzing visual screen (${nextTask.id})...`,
+      await this.emitExecutionEvent({
+        type: 'analysis_started',
+        text: `Analyzing screen (${nextTask.description.slice(0, 42)})...`,
+        taskId: nextTask.id,
       });
       await this.logActivity({
         phase: 'analyzing_screen',
@@ -2274,6 +2422,82 @@ export class AutonomousExecutionEngine {
         }
       }
 
+      if (vAction.action === 'open_tab' || vAction.action === 'navigate') {
+        const navDecision = validateActionPolicy({
+          rawAction: mappedAction,
+          fallbackTaskId: nextTask.id,
+          currentObservation: this.state.lastObservation,
+          instructions: this.state.parsedInstructions,
+          settings,
+          objective: this.state.objective,
+        });
+        if (navDecision.requiresApproval) {
+          const approvalId = makeId('appr');
+          this.state = {
+            ...this.state,
+            status: 'waiting_approval',
+            finalStatus: 'NEEDS_USER_APPROVAL',
+            pendingApproval: {
+              id: approvalId,
+              taskId: nextTask.id,
+              action: mappedAction,
+              actionCategory: 'reversible',
+              reason: navDecision.approvalReason ?? vAction.reason,
+              targetUrl: vAction.url ?? 'browser-window',
+              createdAt: Date.now(),
+            },
+          };
+          await this.emitViewportActivity({
+            status: 'waiting',
+            phase: 'waiting',
+            label: `Approval needed: ${vAction.action}`,
+          });
+          const approved = await this.waitForApprovalResolution(approvalId);
+          if (!this.state || !approved) {
+            if (this.state) {
+              this.state = {
+                ...this.state,
+                status: 'paused',
+                finalStatus: 'NEEDS_USER_APPROVAL',
+                pendingApproval: null,
+                blockerReason: 'Navigation declined by user.',
+                currentAction: null,
+              };
+            }
+            break;
+          }
+          this.state = {
+            ...this.state,
+            status: 'running',
+            finalStatus: undefined,
+            pendingApproval: null,
+          };
+        }
+
+        const navEvt = describeActionEventText({
+          actionType: vAction.action,
+          url: vAction.url,
+          objective: this.state.objective,
+        });
+        await this.emitExecutionEvent({
+          type: navEvt.type,
+          text: navEvt.text,
+          taskId: nextTask.id,
+        });
+        const navRes = await this.deps.tabController.executeAction({
+          tabId: this.state.targetTabId ?? 0,
+          action: navDecision.action,
+        });
+        await this.recordActionOutcome(navDecision.action, navRes, settings);
+        await this.deps.tabController.activateBrowserWindowForExecution(this.state.targetTabId);
+        this.visualStepHistory = [
+          ...this.visualStepHistory,
+          `${vAction.action}(${vAction.url}) -> ${navRes.summary}`,
+        ].slice(-12);
+        this.lastRecoveryFeedback = undefined;
+        continue;
+      }
+
       if (vAction.action === 'request_approval' || isHighRiskVisualAction(vAction)) {
         const approvalId = makeId('appr');
         this.state = {
@@ -2372,10 +2596,17 @@ export class AutonomousExecutionEngine {
         break;
       }
 
-      await this.emitViewportActivity({
-        status: 'active',
-        phase: mapVisualActionToViewportPhase(vAction.action),
-        label: `${vAction.action}: ${vAction.target.slice(0, 36)}`,
+      const visualEvt = describeActionEventText({
+        actionType: vAction.action,
+        targetLabel: vAction.target,
+        text: vAction.text,
+        key: vAction.key,
+        objective: this.state.objective,
+      });
+      await this.emitExecutionEvent({
+        type: visualEvt.type,
+        text: visualEvt.text,
+        taskId: nextTask.id,
       });
 
       let outcome: Awaited<ReturnType<ComputerUseEngine['executeVisualAction']>>;
@@ -2452,17 +2683,18 @@ export class AutonomousExecutionEngine {
         ? await chrome.tabs?.get?.(this.state.targetTabId).catch(() => null)
         : null;
 
-    await this.emitViewportActivity({
-      status: 'active',
-      phase: 'verifying',
-      label: 'Verifying completion visually...',
+    await this.emitExecutionEvent({
+      type: 'verification_started',
+      text: /\b(play|playback|video|youtube)\b/i.test(this.state.objective)
+        ? 'Verifying playback...'
+        : 'Verifying outcome visually...',
+      taskId: 'verification',
     });
-    await this.logActivity({
-      phase: 'verifying_result',
-      level: 'info',
-      title: 'Running final visual verification check',
-      settings,
-    });
+
+    const mediaCheck = await this.verifyMediaPlaybackIfRequired(
+      this.state.objective,
+      this.state.lastObservation
+    );
 
     let completed: boolean;
     let summary: string;
@@ -2472,10 +2704,14 @@ export class AutonomousExecutionEngine {
     let evidence: string[] = [];
 
     try {
+      const panelInsetPx = await this.deps.tabController
+        .measureSidePanelInsetPx(this.state.targetTabId)
+        .catch(() => 0);
       const freshCapture = await this.computerUse.captureObservation({
         titleHint: tabInfo?.title ?? this.lastVisualCapture?.window?.title,
         fastMode: false,
         focusFirst: false,
+        sidePanelWidthPx: panelInsetPx,
       });
       this.lastVisualCapture = freshCapture;
 
@@ -2483,8 +2719,9 @@ export class AutonomousExecutionEngine {
         objective: this.state.objective,
         plan: activePlan,
         capture: freshCapture,
-        activeTabUrl: tabInfo?.url,
-        activeTabTitle: freshCapture.window?.title ?? tabInfo?.title,
+        activeTabUrl: mediaCheck.observation?.url ?? tabInfo?.url,
+        activeTabTitle:
+          mediaCheck.observation?.media?.title ?? freshCapture.window?.title ?? tabInfo?.title,
         evidenceLog: this.visualStepHistory,
       });
 
@@ -2498,9 +2735,14 @@ export class AutonomousExecutionEngine {
       });
       const parsed = parseVisualVerificationResponse(verifyRaw);
       const latestPlan = this.state?.plan ?? activePlan;
-      completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
+      remainingGaps = mediaCheck.playbackGap
+        ? [mediaCheck.playbackGap, ...parsed.remainingGaps]
+        : parsed.remainingGaps;
+      completed =
+        parsed.objectiveCompleted &&
+        isPlanComplete(latestPlan) &&
+        !mediaCheck.playbackGap;
       summary = parsed.summary;
-      remainingGaps = parsed.remainingGaps;
       expectedResults =
         parsed.expectedResults.length > 0
           ? parsed.expectedResults
@@ -2585,15 +2827,36 @@ export class AutonomousExecutionEngine {
 
     if (!this.state) return;
     const planForUpdate = this.state.plan ?? activePlan;
+    const verdict = buildTaskSpecificVerdict({
+      objective: this.state.objective,
+      completed,
+      partial:
+        !completed &&
+        planForUpdate.tasks.some((t) => t.status === 'completed') &&
+        remainingGaps.length > 0 &&
+        Boolean(
+          mediaCheck.observation?.media?.playing || (this.state.visualActionCount ?? 0) > 0
+        ),
+      aiSummary: summary,
+      plan: planForUpdate,
+      observation: mediaCheck.observation ?? this.state.lastObservation,
+      actionHistory: this.state.actionHistory,
+      remainingGaps,
+      blockerReason: completed ? undefined : remainingGaps[0] ?? summary,
+      tabObservations: this.state.tabObservations,
+    });
+
     this.state = {
       ...this.state,
       status: completed ? 'completed' : 'paused',
       finalStatus: completed ? 'COMPLETED' : 'FAILED',
       completedAt: completed ? Date.now() : undefined,
-      finalSummary: summary,
+      finalSummary: verdict.summary,
       finalVerification: {
         objectiveCompleted: completed,
-        summary,
+        summary: verdict.summary,
+        verdictStyle: verdict.verdictStyle,
+        mediaVerified: Boolean(mediaCheck.observation?.media?.playing),
         expectedResults,
         actualResults,
         evidence,
@@ -2601,7 +2864,7 @@ export class AutonomousExecutionEngine {
         recoveryHistory: this.state.recoveryNotes,
         verifiedAt: Date.now(),
       },
-      blockerReason: completed ? undefined : summary,
+      blockerReason: completed ? undefined : verdict.summary,
       plan: {
         ...planForUpdate,
         status: completed ? 'completed' : planForUpdate.status,
@@ -2610,16 +2873,12 @@ export class AutonomousExecutionEngine {
       currentAction: null,
     };
 
-    await this.emitViewportActivity(
-      completed
-        ? {
-            status: 'completed',
-            phase: 'completed',
-            label: 'Objective visually verified complete',
-            autoHideMs: 2000,
-          }
-        : { status: 'failed', phase: 'failed', label: 'Visual verification incomplete', autoHideMs: 3200 }
-    );
+    await this.emitExecutionEvent({
+      type: completed ? 'task_completed' : 'task_failed',
+      text: verdict.summary,
+      taskId: 'verification',
+      status: completed ? 'done' : 'error',
+    });
 
     await this.logActivity({
       phase: completed ? 'completed' : 'recovering',

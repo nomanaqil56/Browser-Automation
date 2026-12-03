@@ -54,19 +54,29 @@ export class ComputerUseEngine {
     fastMode?: boolean;
     focusFirst?: boolean;
     scope?: 'browser_window' | 'desktop';
+    sidePanelWidthPx?: number;
   }): Promise<ScreenCaptureResult> {
     if (options?.focusFirst) {
       await this.bridge.focusBrowserWindow(options.titleHint);
     }
     const maxWidth = options?.fastMode ?? true ? 1280 : 1920;
     const quality = options?.fastMode ?? true ? 80 : 90;
-    return this.bridge.captureScreen({
+    const cap = await this.bridge.captureScreen({
       scope: options?.scope ?? 'browser_window',
       maxWidth,
       quality,
       format: 'jpeg',
       titleHint: options?.titleHint,
     });
+    const inset = Math.max(0, options?.sidePanelWidthPx ?? 0);
+    if (inset >= 200 && inset <= cap.screenWidth * 0.48) {
+      return {
+        ...cap,
+        sidePanelWidthPx: inset,
+        safeMaxScreenX: cap.screenLeft + cap.screenWidth - inset - 4,
+      };
+    }
+    return cap;
   }
 
   public async executeVisualAction(params: {

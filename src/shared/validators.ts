@@ -22,6 +22,8 @@ import type {
 } from './types';
 
 const VALID_VISUAL_ACTION_TYPES: ReadonlySet<VisualActionType> = new Set<VisualActionType>([
+  'open_tab',
+  'navigate',
   'click',
   'double_click',
   'right_click',
@@ -682,6 +684,11 @@ export function validateVisualProposedAction(
 
   const location = parsePoint(obj.location);
   const endLocation = parsePoint(obj.endLocation);
+  const url = typeof obj.url === 'string' && obj.url.trim() ? obj.url.trim() : undefined;
+
+  if ((action === 'open_tab' || action === 'navigate') && (!url || !isValidHttpUrl(url))) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', `Visual action "${action}" requires a valid http(s) URL.`);
+  }
 
   if (
     (action === 'click' ||
@@ -740,6 +747,7 @@ export function validateVisualProposedAction(
           ? obj.reason.trim()
           : action,
     action,
+    url,
     location,
     endLocation,
     coordinateSpace:
