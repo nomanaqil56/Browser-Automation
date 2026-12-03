@@ -14,6 +14,11 @@ This step-by-step guide walks you through installing **Browser-Automation** (`3.
 6. Select the `dist` folder inside this repository (`d:\Coding\Projects\Personal Projects\Browser-Automation\dist`).
 7. Confirm **Browser-Automation** (`v3.0.0`) appears with zero Errors badges.
 8. Pin **Browser-Automation** from the Chrome Extensions toolbar puzzle icon, then click its toolbar icon to open the **Side Panel**.
+9. *(Optional for Visual OS Mouse/Keyboard Mode)* Register the Windows Native Desktop Companion for your unpacked Extension ID (visible in `chrome://extensions` or **Settings -> Limits**):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File native\installer\install-native-host.ps1 -ExtensionId "<YOUR_EXTENSION_ID>"
+   ```
+   Then click **Companion Offline / Refresh** or **Settings -> Limits -> Test Companion** to confirm `connected`. Note that Windows Screen Capture requires an interactive unlocked desktop session.
 
 ---
 

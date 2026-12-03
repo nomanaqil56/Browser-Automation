@@ -799,7 +799,7 @@ test('honestly detects unauthenticated Gemini tab and supports emergency stop', 
     await sidePanelPage.getByRole('button', { name: 'Settings' }).click();
     await sidePanelPage.getByRole('button', { name: 'Local AI' }).click();
     await sidePanelPage.getByPlaceholder('http://127.0.0.1:1234/v1').fill(aiEndpoint);
-    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-coder-7b-instruct').fill('qwen2.5-coder-7b-instruct');
+    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-vl-7b-instruct').fill('qwen2.5-coder-7b-instruct');
     await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
 
     await sidePanelPage.getByRole('button', { name: 'Agent', exact: true }).click();
@@ -857,7 +857,7 @@ test('automates Shadow DOM, same-origin iframe, ARIA combobox, ambiguous disambi
     await sidePanelPage.getByRole('button', { name: 'Settings' }).click();
     await sidePanelPage.getByRole('button', { name: 'Local AI' }).click();
     await sidePanelPage.getByPlaceholder('http://127.0.0.1:1234/v1').fill(aiEndpoint);
-    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-coder-7b-instruct').fill('qwen2.5-coder-7b-instruct');
+    await sidePanelPage.getByPlaceholder('e.g. qwen2.5-vl-7b-instruct').fill('qwen2.5-coder-7b-instruct');
     await sidePanelPage.getByRole('button', { name: /Save & Test AI Connection/i }).click();
     await expect(sidePanelPage.getByRole('button', { name: 'AI Status: Connected' })).toBeVisible({ timeout: 10000 });
 
@@ -890,6 +890,83 @@ test('automates Shadow DOM, same-origin iframe, ARIA combobox, ambiguous disambi
     await expect(sidePanelPage.getByTestId('task-inspector-task-c1')).toContainText('Pro Tier verified');
     await sidePanelPage.getByRole('button', { name: /Timeline \(/i }).click();
     await expect(sidePanelPage.getByText(/#1 click/i)).toBeVisible();
+  } finally {
+    await context.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('verifies Google Gemini API vision preset, non-vision warning, companion installer ID, and viewport glow in Chromium', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-auto-visual-e2e-'));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    headless: false,
+    args: [
+      `--disable-extensions-except=${DIST_DIR}`,
+      `--load-extension=${DIST_DIR}`,
+      '--headless=new',
+    ],
+  });
+
+  try {
+    let serviceWorker = context.serviceWorkers()[0];
+    if (!serviceWorker) {
+      serviceWorker = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    }
+    const extensionId = new URL(serviceWorker.url()).host;
+
+    const demoPage = await context.newPage();
+    await demoPage.goto(targetAppUrl, { waitUntil: 'load' });
+
+    const sidePanelPage = await context.newPage();
+    await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await expect(sidePanelPage.getByRole('heading', { name: 'BROWSER-AUTOMATION' })).toBeVisible();
+
+    // 1. Verify Cloud API -> Google Gemini API vision capability feedback
+    await sidePanelPage.getByRole('button', { name: 'Settings' }).click();
+    await sidePanelPage.getByRole('button', { name: 'Cloud API' }).click();
+    const providerSelect = sidePanelPage.locator('select').first();
+    await providerSelect.selectOption('google_gemini');
+    await expect(sidePanelPage.getByText(/Vision capable: supports screenshot-based Visual Computer Use/i)).toBeVisible();
+
+    // 2. Verify Local AI text-only warning feedback
+    await sidePanelPage.getByRole('button', { name: 'Local AI' }).click();
+    await sidePanelPage
+      .getByPlaceholder('e.g. qwen2.5-vl-7b-instruct')
+      .fill('qwen2.5-coder-7b-instruct');
+    await expect(sidePanelPage.getByText(/Text-only model: Visual Computer Use requires a vision model/i)).toBeVisible();
+
+    // 3. Verify Limits / Execution Mode & Companion Installer command contains exact extension ID
+    await sidePanelPage.getByRole('button', { name: 'Limits' }).click();
+    await expect(sidePanelPage.getByLabel('Primary Execution Engine')).toHaveValue('visual_computer_use');
+    await expect(sidePanelPage.getByText(new RegExp(`-ExtensionId "${extensionId}"`))).toBeVisible();
+
+    // 4. Verify live Viewport Activity Glow renders in real Chromium content script
+    const tabs = await sidePanelPage.evaluate(async () => {
+      const list = await chrome.tabs.query({});
+      return list.map((t) => ({ id: t.id, url: t.url }));
+    });
+    const demoTab = tabs.find((t) => (t.url ?? '').includes(new URL(targetAppUrl).host));
+    expect(demoTab?.id).toBeDefined();
+
+    await sidePanelPage.evaluate(async (tabId) => {
+      await chrome.tabs.sendMessage(tabId, {
+        type: 'BROWSER_ACTIVITY_INDICATOR',
+        payload: { status: 'active', phase: 'observing', label: 'Observing browser screen...' },
+      });
+    }, demoTab!.id!);
+
+    const overlay = demoPage.locator('#__browser_automation_viewport_overlay__');
+    await expect(overlay).toBeAttached({ timeout: 5000 });
+    await expect(overlay).toHaveAttribute('data-phase', 'observing');
+    await expect(overlay).toHaveAttribute('data-status', 'active');
+
+    await sidePanelPage.evaluate(async (tabId) => {
+      await chrome.tabs.sendMessage(tabId, {
+        type: 'BROWSER_ACTIVITY_INDICATOR',
+        payload: { status: 'idle', phase: 'idle', label: '' },
+      });
+    }, demoTab!.id!);
+    await expect(overlay).toHaveCount(0);
   } finally {
     await context.close();
     fs.rmSync(userDataDir, { recursive: true, force: true });

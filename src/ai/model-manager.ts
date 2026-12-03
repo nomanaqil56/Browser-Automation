@@ -2,6 +2,7 @@ import type { AIModelInfo, AISettings, ConnectionStatusInfo } from '@/shared/typ
 import { CloudAIProvider } from './cloud-provider';
 import { LocalAIProvider } from './local-provider';
 import type { AIProvider } from './provider-interface';
+import { isVisionModelId } from './vision-capability';
 
 export function createProviderFromSettings(aiSettings: AISettings): AIProvider {
   if (aiSettings.mode === 'cloud') {
@@ -32,10 +33,15 @@ export class ModelManager {
 
   public selectPreferredModel(
     models: AIModelInfo[],
-    configuredModel: string
+    configuredModel: string,
+    preferVision = false
   ): string {
     if (configuredModel.trim() && models.some((m) => m.id === configuredModel.trim())) {
       return configuredModel.trim();
+    }
+    if (preferVision) {
+      const visionMatch = models.find((m) => isVisionModelId(m.id));
+      if (visionMatch) return visionMatch.id;
     }
     const coderMatch = models.find((m) => /coder|code/i.test(m.id));
     if (coderMatch) return coderMatch.id;

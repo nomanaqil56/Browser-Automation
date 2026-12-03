@@ -1,0 +1,9 @@
+{
+  "name": "com.browserautomation.companion",
+  "description": "Browser-Automation 3.0 Native Desktop Computer-Use Companion",
+  "path": "__LAUNCHER_PATH__",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://__EXTENSION_ID__/"
+  ]
+}

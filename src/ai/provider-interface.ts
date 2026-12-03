@@ -2,9 +2,24 @@ import { CodePilotError } from '@/shared/errors';
 import type { AIModelInfo, AIProviderMode, AIUsageInfo, ConnectionState } from '@/shared/types';
 import { isValidHttpUrl } from '@/shared/validators';
 
+export interface ChatTextPart {
+  type: 'text';
+  text: string;
+}
+
+export interface ChatImageUrlPart {
+  type: 'image_url';
+  image_url: {
+    url: string;
+    detail?: 'low' | 'high' | 'auto';
+  };
+}
+
+export type ChatContentPart = ChatTextPart | ChatImageUrlPart;
+
 export interface ChatCompletionMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatContentPart[];
 }
 
 export interface ChatCompletionRequest {

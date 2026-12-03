@@ -32,7 +32,12 @@ export const DEFAULT_GEMINI_WEB_CONFIG: GeminiWebConfig = {
   maxContextChars: 4500,
 };
 
+export const NATIVE_HOST_NAME = 'com.browserautomation.companion';
+
 export const DEFAULT_AGENT_EXECUTION_SETTINGS: AgentExecutionSettings = {
+  executionMode: 'visual_computer_use',
+  visualFastMode: true,
+  allowDomFallback: true,
   maxRetriesPerAction: 3,
   maxTaskDurationMs: 600000,
   maxTotalActions: 35,
@@ -50,11 +55,17 @@ export const CLOUD_PROVIDER_PRESETS: Record<
   CloudProviderPreset,
   { label: string; endpoint: string; defaultModel: string; notes: string }
 > = {
+  google_gemini: {
+    label: 'Google Gemini API',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    notes: 'Multimodal Gemini API (supports screenshots + vision computer use via OpenAI-compatible endpoint).',
+  },
   openai: {
     label: 'OpenAI',
     endpoint: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
-    notes: 'Requires an OpenAI API key.',
+    notes: 'Requires an OpenAI API key. Supports Vision models (gpt-4o, gpt-4o-mini).',
   },
   openrouter: {
     label: 'OpenRouter',

@@ -135,6 +135,7 @@ export function App() {
                 chatMessages={activeSession?.messages ?? []}
                 connectionStatus={state.connectionStatus}
                 geminiStatus={state.geminiStatus}
+                companionStatus={state.companionStatus}
                 providerAvailability={state.providerAvailability}
                 browserTabs={state.browserTabs}
                 selectedTargetTabId={state.selectedTargetTabId}
@@ -169,6 +170,8 @@ export function App() {
                 onResolveApproval={state.resolveAgentApproval}
                 onResolveContextPreview={state.resolveAgentContextPreview}
                 onResolveProviderFallback={state.resolveAgentProviderFallback}
+                onSubmitUserInput={state.submitAgentUserInput}
+                onRefreshCompanion={state.refreshCompanionStatus}
                 onReadProblem={async () => {
                   await state.refreshPageContext(true);
                 }}
@@ -262,6 +265,8 @@ export function App() {
                 settings={state.settings}
                 connectionStatus={state.connectionStatus}
                 geminiStatus={state.geminiStatus}
+                companionStatus={state.companionStatus}
+                providerAvailability={state.providerAvailability}
                 browserTabs={state.browserTabs}
                 pageContext={state.pageContext}
                 sessions={state.sessions}
@@ -270,6 +275,7 @@ export function App() {
                 onSaveSettings={state.updateSettingsAndSave}
                 onDiscoverModels={state.discoverModels}
                 onOpenGeminiTab={state.openGeminiTab}
+                onRefreshCompanion={state.refreshCompanionStatus}
                 onClearHistory={state.clearHistory}
                 theme={theme}
               />

@@ -137,6 +137,18 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
           : DEFAULT_SETTINGS.general.autoDetectOnNavigation,
     },
     agent: {
+      executionMode:
+        rawAgent.executionMode === 'dom_fallback' || rawAgent.executionMode === 'visual_computer_use'
+          ? rawAgent.executionMode
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.executionMode,
+      visualFastMode:
+        typeof rawAgent.visualFastMode === 'boolean'
+          ? rawAgent.visualFastMode
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.visualFastMode,
+      allowDomFallback:
+        typeof rawAgent.allowDomFallback === 'boolean'
+          ? rawAgent.allowDomFallback
+          : DEFAULT_AGENT_EXECUTION_SETTINGS.allowDomFallback,
       maxRetriesPerAction: Math.round(
         clampNumber(
           rawAgent.maxRetriesPerAction,

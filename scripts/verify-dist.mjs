@@ -31,6 +31,10 @@ function main() {
     throw new Error(`Expected minimum_chrome_version >= 120, got "${manifest.minimum_chrome_version}"`);
   }
 
+  if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('nativeMessaging')) {
+    throw new Error('Expected manifest.permissions to include "nativeMessaging".');
+  }
+
   const csp = manifest.content_security_policy?.extension_pages ?? '';
   if (!csp.includes("script-src 'self'") || /unsafe-eval|https?:/i.test(csp)) {
     throw new Error(`Unsafe MV3 extension_pages CSP: "${csp}"`);

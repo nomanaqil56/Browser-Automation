@@ -44,10 +44,44 @@ const OVERLAY_STYLES = `
   animation: ba-glow-pulse 2.8s ease-in-out infinite;
 }
 
-.ba-frame[data-status="error"] {
+.ba-frame[data-status="error"],
+.ba-frame[data-status="failed"] {
   box-shadow:
     inset 0 0 0 2px rgba(239, 68, 68, 0.86),
     inset 0 0 22px 2px rgba(239, 68, 68, 0.2);
+}
+
+.ba-frame[data-phase="observing"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 255, 255, 0.72),
+    inset 0 0 18px 2px rgba(255, 255, 255, 0.14);
+}
+
+.ba-frame[data-phase="analyzing"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(212, 212, 216, 0.9),
+    inset 0 0 24px 3px rgba(244, 244, 245, 0.22);
+}
+
+.ba-frame[data-phase="interacting"],
+.ba-frame[data-phase="clicking"],
+.ba-frame[data-phase="typing"],
+.ba-frame[data-phase="scrolling"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 255, 255, 0.95),
+    inset 0 0 26px 3px rgba(255, 255, 255, 0.26);
+}
+
+.ba-frame[data-phase="verifying"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(228, 228, 231, 0.88),
+    inset 0 0 20px 2px rgba(228, 228, 231, 0.18);
+}
+
+.ba-frame[data-phase="recovering"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(245, 158, 11, 0.84),
+    inset 0 0 22px 2px rgba(245, 158, 11, 0.18);
 }
 
 .ba-frame[data-status="completed"] {
@@ -98,7 +132,8 @@ const OVERLAY_STYLES = `
   background: #f59e0b;
 }
 
-.ba-frame[data-status="error"] .ba-dot {
+.ba-frame[data-status="error"] .ba-dot,
+.ba-frame[data-status="failed"] .ba-dot {
   background: #ef4444;
 }
 
@@ -190,7 +225,11 @@ export class ViewportActivityIndicator {
 
     const autoHideMs =
       payload.autoHideMs ??
-      (payload.status === 'completed' ? 1800 : payload.status === 'error' ? 3500 : undefined);
+      (payload.status === 'completed'
+        ? 1800
+        : payload.status === 'error' || payload.status === 'failed'
+          ? 3500
+          : undefined);
 
     if (typeof autoHideMs === 'number' && autoHideMs > 0) {
       this.hideTimer = setTimeout(() => {

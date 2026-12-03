@@ -8,6 +8,10 @@ export type FailureKind =
   | 'gemini_captcha'
   | 'gemini_rate_limit'
   | 'gemini_ui_changed'
+  | 'companion_disconnected'
+  | 'screen_unavailable'
+  | 'vision_unsupported'
+  | 'coordinate_out_of_bounds'
   | 'navigation_failure'
   | 'partial_action'
   | 'permission_denied'
@@ -48,6 +52,22 @@ export function classifyFailure(err: unknown): { kind: FailureKind; serialized: 
       return { kind: 'gemini_rate_limit', serialized };
     case 'GEMINI_UI_CHANGED':
       return { kind: 'gemini_ui_changed', serialized };
+    case 'NATIVE_HOST_NOT_INSTALLED':
+    case 'NATIVE_HOST_DISCONNECTED':
+    case 'NATIVE_MESSAGING_UNAVAILABLE':
+      return { kind: 'companion_disconnected', serialized };
+    case 'SCREEN_CAPTURE_UNAVAILABLE':
+    case 'BROWSER_WINDOW_NOT_FOUND':
+    case 'WINDOW_NOT_FOCUSED':
+      return { kind: 'screen_unavailable', serialized };
+    case 'VISION_UNSUPPORTED':
+    case 'VISION_ATTACHMENT_UNSUPPORTED':
+      return { kind: 'vision_unsupported', serialized };
+    case 'COORDINATE_OUT_OF_BOUNDS':
+      return { kind: 'coordinate_out_of_bounds', serialized };
+    case 'BLOCKED_HOTKEY':
+    case 'CREDENTIAL_INPUT_REQUIRES_USER':
+      return { kind: 'permission_denied', serialized };
     case 'NAVIGATION_TIMEOUT':
     case 'TAB_UNAVAILABLE':
       return { kind: 'navigation_failure', serialized };
@@ -64,6 +84,9 @@ export function classifyFailure(err: unknown): { kind: FailureKind; serialized: 
     case 'REQUEST_CANCELLED':
       return { kind: 'cancelled', serialized };
     default:
+      if (/companion|native messaging|pipe closed|native host/i.test(serialized.message)) {
+        return { kind: 'companion_disconnected', serialized };
+      }
       return { kind: 'unexpected', serialized };
   }
 }
@@ -87,7 +110,14 @@ export function buildRecoveryPlan(params: {
     };
   }
 
-  if (kind === 'gemini_auth' || kind === 'gemini_captcha' || kind === 'gemini_ui_changed') {
+  if (
+    kind === 'gemini_auth' ||
+    kind === 'gemini_captcha' ||
+    kind === 'gemini_ui_changed' ||
+    kind === 'companion_disconnected' ||
+    kind === 'screen_unavailable' ||
+    kind === 'vision_unsupported'
+  ) {
     return {
       kind,
       recoverable: false,
@@ -150,6 +180,15 @@ export function buildRecoveryPlan(params: {
         backoffMs,
         feedbackForReasoning: `Navigation error (${serialized.message}). Verify current URL and recover expected target page without repeating consequential submissions.`,
         userMessage: 'Navigation interrupted; verifying current URL and recovering safely.',
+      };
+    case 'coordinate_out_of_bounds':
+      return {
+        kind,
+        recoverable: true,
+        shouldEscalateToUser: false,
+        backoffMs: 400,
+        feedbackForReasoning: `Previous coordinate (${serialized.message}) fell outside the captured browser image bounds. Choose coordinates strictly inside imageWidth x imageHeight centered on the visible control, or scroll first.`,
+        userMessage: 'Visual target coordinate was out of bounds; recalculating from fresh screen capture.',
       };
     case 'invalid_ai_output':
       return {

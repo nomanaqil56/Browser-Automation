@@ -1,6 +1,8 @@
 import { parseAgentMarkdown } from '@/agent/agent-md-parser';
 import { AutonomousExecutionEngine } from '@/agent/execution-engine';
+import { assessVisionCapability } from '@/ai/vision-capability';
 import { AIClient } from '@/ai/ai-client';
+import { NativeCompanionBridge } from '@/computer-use';
 import {
   buildChatMessages,
   buildDebugMessages,
@@ -68,6 +70,7 @@ export class BackgroundMessageRouter {
   private readonly aiClient = new AIClient();
   public readonly geminiBridge = new GeminiWebBridge();
   public readonly tabController = new BrowserTabController();
+  public readonly nativeBridge = new NativeCompanionBridge();
   public readonly executionEngine: AutonomousExecutionEngine;
 
   constructor() {
@@ -75,6 +78,7 @@ export class BackgroundMessageRouter {
       geminiBridge: this.geminiBridge,
       tabController: this.tabController,
       aiClient: this.aiClient,
+      nativeBridge: this.nativeBridge,
       insertCodeViaMainWorld: (tabId, code) => this.insertCodeInMainWorld(tabId, code),
       onStateChange: (state) => {
         void chrome.runtime
@@ -697,8 +701,13 @@ export class BackgroundMessageRouter {
               settings.ai.cloud.apiKey.trim()
           );
 
+          const visionCapability = assessVisionCapability(settings.ai, localModels);
+
           const availability: ProviderAvailabilityInfo = {
             activeMode: settings.ai.mode,
+            activeSupportsVision: visionCapability.supportsVision,
+            visionReason: visionCapability.reason,
+            recommendedVisionModel: visionCapability.recommendedModel,
             geminiReady,
             geminiState: gStatus.state,
             localReady,
@@ -903,6 +912,41 @@ export class BackgroundMessageRouter {
         case 'AGENT_RESOLVE_APPROVAL': {
           const approved = Boolean((msg.payload as { approved?: boolean } | undefined)?.approved);
           const state = await this.executionEngine.resolveApproval(approved);
+          return { ok: true, data: state };
+        }
+
+        case 'AGENT_SUBMIT_USER_INPUT': {
+          const payload = (msg.payload ?? {}) as {
+            value?: string;
+            cancelled?: boolean;
+            submitWithEnter?: boolean;
+          };
+          const state = await this.executionEngine.submitUserInput(payload);
+          return { ok: true, data: state };
+        }
+
+        // === WINDOWS NATIVE COMPUTER-USE COMPANION ROUTES ===
+        case 'COMPANION_CHECK_STATUS': {
+          const verifyCapture = Boolean(
+            (msg.payload as { verifyCapture?: boolean } | undefined)?.verifyCapture
+          );
+          const status = await this.nativeBridge.checkStatus({ verifyCapture });
+          return { ok: true, data: status };
+        }
+
+        case 'COMPANION_CAPTURE_SCREEN': {
+          const cap = await this.nativeBridge.captureScreen({
+            scope: 'browser_window',
+            maxWidth: 1024,
+            quality: 75,
+          });
+          return { ok: true, data: cap };
+        }
+
+        case 'COMPANION_EMERGENCY_STOP': {
+          const state = await this.executionEngine.emergencyStop(
+            'Emergency stop triggered for Desktop Companion.'
+          );
           return { ok: true, data: state };
         }
 

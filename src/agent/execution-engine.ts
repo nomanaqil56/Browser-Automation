@@ -8,10 +8,24 @@ import {
   updateTaskInPlan,
   validatePlanDependencies,
 } from '@/agent/planner';
-import { buildRecoveryPlan } from '@/agent/recovery-engine';
+import { buildRecoveryPlan, classifyFailure } from '@/agent/recovery-engine';
 import { checkExecutionLimits, computeActionFingerprint, detectActionLoop } from '@/agent/safety-guardrails';
+import { assessVisionCapability } from '@/ai/vision-capability';
 import type { AIClient } from '@/ai/ai-client';
 import type { BrowserTabController } from '@/browser/tab-controller';
+import {
+  buildVisualStepPromptText,
+  buildVisualVerificationPromptText,
+  ComputerUseEngine,
+  computeVisualActionFingerprint,
+  isHighRiskVisualAction,
+  mapVisualActionToViewportPhase,
+  mapVisualToProposedAction,
+  maskVisualActionForDisplay,
+  NativeCompanionBridge,
+  parseVisualActionResponse,
+  parseVisualVerificationResponse,
+} from '@/computer-use';
 import { type GeminiWebBridge, isGeminiUrl } from '@/gemini/gemini-bridge';
 import {
   buildFinalVerificationPrompt,
@@ -39,9 +53,12 @@ import type {
   ExecutionPlan,
   ExtensionSettings,
   InsertCodeResult,
+  NativeCompanionStatus,
   PageObservation,
   PendingProviderFallback,
+  PendingUserInputRequest,
   ProposedAction,
+  ScreenCaptureResult,
   TabObservationSummary,
   ViewportActivityIndicatorPayload,
 } from '@/shared/types';
@@ -68,18 +85,24 @@ export interface ExecutionEngineDeps {
   geminiBridge: GeminiWebBridge;
   tabController: BrowserTabController;
   aiClient: AIClient;
+  nativeBridge?: NativeCompanionBridge;
   insertCodeViaMainWorld?: (tabId: number, code: string) => Promise<InsertCodeResult | null>;
   onStateChange?: (state: AutonomousSessionState) => void;
 }
 
 export class AutonomousExecutionEngine {
   private readonly deps: ExecutionEngineDeps;
+  private readonly nativeBridge: NativeCompanionBridge;
+  private readonly computerUse: ComputerUseEngine;
   private state: AutonomousSessionState | null = null;
   private loopRunning = false;
   private runAbortController: AbortController | null = null;
   private lastRecoveryFeedback: string | undefined;
   private lastFailureActionId = '';
   private lastVerificationGapSignature = '';
+  private lastVisualCapture: ScreenCaptureResult | null = null;
+  private visualStepHistory: string[] = [];
+  private visualNoChangeStreak = 0;
 
   private async emitViewportActivity(
     payload: ViewportActivityIndicatorPayload,
@@ -98,6 +121,8 @@ export class AutonomousExecutionEngine {
 
   constructor(deps: ExecutionEngineDeps) {
     this.deps = deps;
+    this.nativeBridge = deps.nativeBridge ?? new NativeCompanionBridge();
+    this.computerUse = new ComputerUseEngine(this.nativeBridge);
   }
 
   public getState(): AutonomousSessionState | null {
@@ -266,6 +291,7 @@ export class AutonomousExecutionEngine {
       'GEMINI_UI_CHANGED',
       'GEMINI_RATE_LIMITED',
       'GEMINI_TIMEOUT',
+      'VISION_ATTACHMENT_UNSUPPORTED',
     ]);
     if (!fallbackEligibleErrors.has(errorCode)) return null;
 
@@ -299,8 +325,22 @@ export class AutonomousExecutionEngine {
   private async completeWithAiClient(
     settings: ExtensionSettings,
     mode: 'local' | 'cloud',
-    prompt: string
+    prompt: string,
+    imageDataUrl?: string
   ): Promise<string> {
+    const userContent = imageDataUrl
+      ? [
+          { type: 'text' as const, text: prompt },
+          {
+            type: 'image_url' as const,
+            image_url: {
+              url: imageDataUrl,
+              detail: (settings.agent.visualFastMode ? 'auto' : 'high') as 'auto' | 'high',
+            },
+          },
+        ]
+      : prompt;
+
     const aiRes = await this.deps.aiClient.complete({
       requestId: makeId('agent-ai'),
       aiSettings: {
@@ -311,9 +351,9 @@ export class AutonomousExecutionEngine {
         {
           role: 'system',
           content:
-            'You are an autonomous browser agent planner and step reasoner. Always respond with valid JSON matching the requested schema.',
+            'You are an autonomous browser agent planner and visual computer-use step reasoner. Always respond with valid JSON matching the requested schema.',
         },
-        { role: 'user', content: prompt },
+        { role: 'user', content: userContent },
       ],
       stream: false,
       signal: this.runAbortController?.signal,
@@ -384,6 +424,7 @@ export class AutonomousExecutionEngine {
 
   private async requestReasoning(params: {
     prompt: string;
+    imageDataUrl?: string;
     settings: ExtensionSettings;
     instructions: AgentInstructions;
     originForPreview: string;
@@ -409,7 +450,9 @@ export class AutonomousExecutionEngine {
           id: previewId,
           promptPreview: params.prompt,
           targetOrigin: params.originForPreview,
-          dataSummary: params.dataSummary,
+          dataSummary: params.imageDataUrl
+            ? [...params.dataSummary, 'Attached sanitized browser window screenshot']
+            : params.dataSummary,
           createdAt: Date.now(),
         },
         updatedAt: Date.now(),
@@ -449,6 +492,7 @@ export class AutonomousExecutionEngine {
       try {
         const result = await this.deps.geminiBridge.sendPrompt({
           prompt: params.prompt,
+          imageDataUrl: params.imageDataUrl,
           preferredTabId: preferredTab,
           startNewChat: params.startNewChat,
           timeoutMs: params.settings.ai.geminiWeb.responseTimeoutMs,
@@ -473,15 +517,21 @@ export class AutonomousExecutionEngine {
         if (!approvedFallback) {
           throw cpErr;
         }
-        return this.completeWithAiClient(params.settings, approvedFallback, params.prompt);
+        return this.completeWithAiClient(
+          params.settings,
+          approvedFallback,
+          params.prompt,
+          params.imageDataUrl
+        );
       }
     }
 
-    // Secondary configured OpenAI-compatible AI provider (LM Studio or Cloud API)
+    // OpenAI-compatible multimodal AI provider (Google Gemini API, LM Studio VLM, or Cloud API)
     return this.completeWithAiClient(
       params.settings,
       currentMode === 'cloud' ? 'cloud' : 'local',
-      params.prompt
+      params.prompt,
+      params.imageDataUrl
     );
   }
 
@@ -647,7 +697,11 @@ export class AutonomousExecutionEngine {
         });
         await this.recordActionOutcome(action, result, settings, cp.checkpointId);
       }
-      await this.runLoop();
+      if (this.state?.executionMode === 'visual_computer_use') {
+        await this.runVisualLoop();
+      } else {
+        await this.runLoop();
+      }
     } catch (err) {
       await this.handleEngineError(err, settings);
     } finally {
@@ -704,12 +758,16 @@ export class AutonomousExecutionEngine {
     this.lastRecoveryFeedback = undefined;
     this.lastFailureActionId = '';
     this.lastVerificationGapSignature = '';
+    this.lastVisualCapture = null;
+    this.visualStepHistory = [];
+    this.visualNoChangeStreak = 0;
     this.runAbortController = new AbortController();
 
     this.state = {
       sessionId,
       objective: params.objective.trim(),
       status: 'planning',
+      executionMode: settings.agent.executionMode,
       agentMdSource: agentMd,
       parsedInstructions,
       targetTabId: resolvedTargetTabId,
@@ -718,6 +776,7 @@ export class AutonomousExecutionEngine {
       currentTaskId: null,
       currentAction: null,
       pendingApproval: null,
+      pendingUserInput: null,
       pendingContextPreview: null,
       pendingProviderFallback: null,
       activeReasoningMode: settings.ai.mode,
@@ -728,6 +787,8 @@ export class AutonomousExecutionEngine {
       retryCounters: {},
       verificationAttempts: 0,
       totalActionsExecuted: 0,
+      visualActionCount: 0,
+      domFallbackUsed: false,
       totalGeminiRequests: 0,
       lastObservation: null,
       lastSuccessfulAction: null,
@@ -783,6 +844,163 @@ export class AutonomousExecutionEngine {
     return this.state;
   }
 
+  private async prepareExecutionMode(settings: ExtensionSettings): Promise<boolean> {
+    if (!this.state) return false;
+
+    const activeMode = this.state.activeReasoningMode ?? settings.ai.mode;
+    const effectiveAiSettings = { ...settings.ai, mode: activeMode };
+    let discoveredModels: Awaited<ReturnType<AIClient['listModels']>> = [];
+    if (activeMode === 'local' && !settings.ai.local.model.trim()) {
+      try {
+        const timeoutSignal =
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(1500)
+            : undefined;
+        discoveredModels = await this.deps.aiClient.listModels(effectiveAiSettings, timeoutSignal);
+      } catch {
+        discoveredModels = [];
+      }
+    }
+
+    const visionCapability = assessVisionCapability(effectiveAiSettings, discoveredModels);
+    let companionStatus: NativeCompanionStatus;
+
+    if (settings.agent.executionMode === 'dom_fallback') {
+      companionStatus = this.nativeBridge.getCachedStatus();
+      this.state = {
+        ...this.state,
+        executionMode: 'dom_fallback',
+        domFallbackUsed: true,
+        companionStatus,
+        visionCapability,
+      };
+      return true;
+    }
+
+    companionStatus = await this.nativeBridge.checkStatus({ verifyCapture: false });
+    if (companionStatus.connected) {
+      try {
+        const probeCapture = await this.computerUse.captureObservation({
+          titleHint: this.state.lastObservation?.title,
+          fastMode: settings.agent.visualFastMode,
+          focusFirst: false,
+        });
+        this.lastVisualCapture = probeCapture;
+        companionStatus = this.nativeBridge.getCachedStatus();
+      } catch (capErr) {
+        const serialized = serializeError(capErr, 'VALIDATION');
+        companionStatus = {
+          ...companionStatus,
+          state: serialized.code === 'SCREEN_CAPTURE_UNAVAILABLE' ? 'screen_unavailable' : 'error',
+          screenAvailable: false,
+          lastError: serialized.message,
+          lastCheckedAt: Date.now(),
+        };
+      }
+    }
+
+    this.state = {
+      ...this.state,
+      companionStatus,
+      visionCapability,
+    };
+
+    const visualReady =
+      companionStatus.connected &&
+      companionStatus.screenAvailable !== false &&
+      visionCapability.supportsVision;
+
+    if (visualReady) {
+      this.state = {
+        ...this.state,
+        executionMode: 'visual_computer_use',
+        domFallbackUsed: false,
+      };
+      await this.logActivity({
+        phase: 'observing_screen',
+        level: 'success',
+        title: 'Visual Computer-Use Engine active',
+        detail: `Connected to Native Companion v${companionStatus.version ?? '3.0.0'} (${visionCapability.model}).`,
+        settings,
+      });
+      return true;
+    }
+
+    // Refuse silent false visual execution when Companion is live but selected AI model is text-only
+    if (companionStatus.connected && !visionCapability.supportsVision) {
+      const pendingInput: PendingUserInputRequest = {
+        id: makeId('input'),
+        taskId: 'planning',
+        kind: 'verification',
+        prompt: visionCapability.reason,
+        reason: visionCapability.recommendedModel
+          ? `Recommended model: ${visionCapability.recommendedModel} (or Google Gemini API / OpenAI Vision).`
+          : 'Enable a vision-capable model or switch Execution Mode to DOM Fallback in Settings.',
+        createdAt: Date.now(),
+      };
+      this.state = {
+        ...this.state,
+        status: 'waiting_user_input',
+        finalStatus: 'NEEDS_USER_INPUT',
+        pendingUserInput: pendingInput,
+        blockerReason: visionCapability.reason,
+      };
+      await this.logActivity({
+        phase: 'waiting_user_input',
+        level: 'warn',
+        title: 'Configured AI model does not support Vision',
+        detail: visionCapability.reason,
+        settings,
+      });
+      return false;
+    }
+
+    if (!settings.agent.allowDomFallback) {
+      const setupMsg =
+        companionStatus.lastError ??
+        'Windows Native Desktop Companion is required for Visual Computer-Use mode.';
+      this.state = {
+        ...this.state,
+        status: 'waiting_user_input',
+        finalStatus: 'NEEDS_USER_INPUT',
+        pendingUserInput: {
+          id: makeId('input'),
+          taskId: 'planning',
+          kind: 'companion_setup',
+          prompt: setupMsg,
+          reason: companionStatus.installCommand ?? 'Run native/installer/install-native-host.ps1',
+          createdAt: Date.now(),
+        },
+        blockerReason: setupMsg,
+      };
+      await this.logActivity({
+        phase: 'waiting_user_input',
+        level: 'warn',
+        title: 'Desktop Companion setup needed for visual mode',
+        detail: setupMsg,
+        settings,
+      });
+      return false;
+    }
+
+    // Controlled fallback to secondary DOM mode when Native Companion is unavailable and fallback is permitted
+    this.state = {
+      ...this.state,
+      executionMode: 'dom_fallback',
+      domFallbackUsed: true,
+    };
+    await this.logActivity({
+      phase: 'understanding',
+      level: 'warn',
+      title: 'Using secondary DOM fallback mode',
+      detail: `Native Companion unavailable (${companionStatus.state}). ${
+        !visionCapability.supportsVision ? `${visionCapability.reason} ` : ''
+      }Proceeding with controlled DOM execution.`,
+      settings,
+    });
+    return true;
+  }
+
   private async planAndRun(settings: ExtensionSettings): Promise<void> {
     if (!this.state) return;
     this.loopRunning = true;
@@ -814,18 +1032,32 @@ export class AutonomousExecutionEngine {
         }
       }
 
-      // Inspect initial target page observation
+      const modeReady = await this.prepareExecutionMode(settings);
+      if (!modeReady || !this.state || this.runAbortController?.signal.aborted) {
+        return;
+      }
+
+      // Inspect initial target page observation (plus visual screen if in visual mode)
       let initialObservation: PageObservation | null = null;
       if (typeof this.state.targetTabId === 'number') {
         await this.emitViewportActivity({
           status: 'active',
-          phase: 'inspecting',
-          label: 'Inspecting active browser tab...',
+          phase: this.state.executionMode === 'visual_computer_use' ? 'observing' : 'inspecting',
+          label:
+            this.state.executionMode === 'visual_computer_use'
+              ? 'Observing browser screen...'
+              : 'Inspecting active browser tab...',
         });
         await this.logActivity({
-          phase: 'inspecting_page',
+          phase:
+            this.state.executionMode === 'visual_computer_use'
+              ? 'observing_screen'
+              : 'inspecting_page',
           level: 'info',
-          title: 'Inspecting active browser tab',
+          title:
+            this.state.executionMode === 'visual_computer_use'
+              ? 'Observing browser screen & window layout'
+              : 'Inspecting active browser tab',
           settings,
         });
         try {
@@ -860,6 +1092,10 @@ export class AutonomousExecutionEngine {
 
       const rawPlanText = await this.requestReasoning({
         prompt: planPrompt,
+        imageDataUrl:
+          this.state.executionMode === 'visual_computer_use'
+            ? this.lastVisualCapture?.dataUrl
+            : undefined,
         settings,
         instructions: this.state.parsedInstructions,
         originForPreview: initialObservation?.origin || 'about:blank',
@@ -893,7 +1129,11 @@ export class AutonomousExecutionEngine {
         settings,
       });
 
-      await this.runLoop();
+      if (this.state.executionMode === 'visual_computer_use') {
+        await this.runVisualLoop();
+      } else {
+        await this.runLoop();
+      }
     } catch (err) {
       await this.handleEngineError(err, settings);
     } finally {
@@ -1668,6 +1908,11 @@ export class AutonomousExecutionEngine {
     this.state = {
       ...this.state,
       status: completed ? 'completed' : 'paused',
+      finalStatus: completed
+        ? this.state.domFallbackUsed
+          ? 'COMPLETED_WITH_LIMITATIONS'
+          : 'COMPLETED'
+        : 'FAILED',
       completedAt: completed ? Date.now() : undefined,
       finalSummary: summary,
       finalVerification: {
@@ -1697,7 +1942,7 @@ export class AutonomousExecutionEngine {
             label: 'Objective verified complete',
             autoHideMs: 1800,
           }
-        : { status: 'error', phase: 'error', label: 'Verification requires review', autoHideMs: 3200 }
+        : { status: 'failed', phase: 'failed', label: 'Verification requires review', autoHideMs: 3200 }
     );
 
     await this.logActivity({
@@ -1711,6 +1956,769 @@ export class AutonomousExecutionEngine {
     if (completed && this.state) {
       await archiveAutonomousSession(this.state);
     }
+  }
+
+  private async pauseForCompanionReconnect(
+    taskId: string,
+    err: unknown,
+    settings: ExtensionSettings
+  ): Promise<void> {
+    if (!this.state) return;
+    await this.nativeBridge.releaseAll();
+    const serialized = serializeError(err, 'VALIDATION');
+    this.state = {
+      ...this.state,
+      status: 'waiting_user_input',
+      finalStatus: 'NEEDS_USER_INPUT',
+      companionStatus: this.nativeBridge.getCachedStatus(),
+      pendingUserInput: {
+        id: makeId('input'),
+        taskId,
+        kind: 'companion_setup',
+        prompt: 'Desktop Companion disconnected or screen unavailable mid-task.',
+        reason: serialized.message,
+        createdAt: Date.now(),
+      },
+      blockerReason: serialized.message,
+      currentAction: null,
+    };
+    await this.emitViewportActivity({
+      status: 'waiting',
+      phase: 'waiting',
+      label: 'Companion reconnect needed',
+    });
+    await this.logActivity({
+      phase: 'waiting_user_input',
+      level: 'error',
+      title: 'Desktop Companion disconnected mid-task',
+      detail: serialized.message,
+      taskId,
+      settings,
+    });
+  }
+
+  private async runVisualLoop(): Promise<void> {
+    let stepIndex = 0;
+    while (this.state && this.state.status === 'running') {
+      if (this.runAbortController?.signal.aborted) break;
+
+      const settings = await loadSettings();
+      const limitsCheck = checkExecutionLimits(this.state, settings.agent);
+      if (limitsCheck.exceeded) {
+        await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
+        this.state = {
+          ...this.state,
+          status: 'paused',
+          finalStatus: 'FAILED',
+          blockerReason: limitsCheck.reason,
+        };
+        await this.logActivity({
+          phase: 'stopped',
+          level: 'warn',
+          title: 'Execution limit reached',
+          detail: limitsCheck.reason,
+          settings,
+        });
+        break;
+      }
+
+      if (!this.state.plan) {
+        throw new CodePilotError('AGENT', 'INVALID_PLAN', 'No execution plan available.');
+      }
+
+      const nextTask = getNextRunnableTask(this.state.plan);
+      if (!nextTask) {
+        await this.verifyFinalVisualObjective(settings);
+        break;
+      }
+
+      if (nextTask.status !== 'in_progress') {
+        this.state = {
+          ...this.state,
+          currentTaskId: nextTask.id,
+          plan: updateTaskInPlan(this.state.plan, nextTask.id, {
+            status: 'in_progress',
+            startedAt: nextTask.startedAt ?? Date.now(),
+          }),
+        };
+        await this.persistState();
+      } else {
+        this.state = { ...this.state, currentTaskId: nextTask.id };
+      }
+
+      if (!this.state?.plan) {
+        throw new CodePilotError('AGENT', 'INVALID_PLAN', 'Execution plan cleared mid-run.');
+      }
+      const activeVisualPlan = this.state.plan;
+
+      const useFastMode = settings.agent.visualFastMode && this.visualNoChangeStreak === 0;
+      const tabInfo =
+        typeof this.state.targetTabId === 'number'
+          ? await chrome.tabs?.get?.(this.state.targetTabId).catch(() => null)
+          : null;
+
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: 'observing',
+        label: `Observing screen for ${nextTask.id}...`,
+      });
+
+      let capture: ScreenCaptureResult;
+      try {
+        capture = await this.computerUse.captureObservation({
+          titleHint: tabInfo?.title ?? this.state.lastObservation?.title,
+          fastMode: useFastMode,
+          focusFirst: stepIndex === 0,
+        });
+        this.lastVisualCapture = capture;
+        stepIndex += 1;
+      } catch (capErr) {
+        await this.pauseForCompanionReconnect(nextTask.id, capErr, settings);
+        break;
+      }
+
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: 'analyzing',
+        label: `Analyzing visual screen (${nextTask.id})...`,
+      });
+      await this.logActivity({
+        phase: 'analyzing_screen',
+        level: 'info',
+        title: `Analyzing visual screen for ${nextTask.id}`,
+        detail: `Captured ${capture.imageWidth}x${capture.imageHeight} browser frame`,
+        taskId: nextTask.id,
+        settings,
+      });
+
+      const promptText = buildVisualStepPromptText({
+        objective: this.state.objective,
+        instructionsSummary:
+          this.state.parsedInstructions.rawMarkdown.slice(0, 1200) || this.state.objective,
+        plan: activeVisualPlan,
+        currentTask: nextTask,
+        capture,
+        activeTabUrl: tabInfo?.url ?? this.state.lastObservation?.url,
+        activeTabTitle: capture.window?.title ?? tabInfo?.title ?? this.state.lastObservation?.title,
+        recentSteps: this.visualStepHistory,
+        recoveryNotes: [
+          ...this.state.recoveryNotes,
+          ...(this.lastRecoveryFeedback ? [this.lastRecoveryFeedback] : []),
+        ],
+      });
+
+      const rawResponse = await this.requestReasoning({
+        prompt: promptText,
+        imageDataUrl: capture.dataUrl,
+        settings,
+        instructions: this.state.parsedInstructions,
+        originForPreview: tabInfo?.url || 'browser-window',
+        dataSummary: [
+          `Task ${nextTask.id}: ${nextTask.description}`,
+          `Screen frame: ${capture.imageWidth}x${capture.imageHeight}`,
+        ],
+      });
+
+      if (this.runAbortController?.signal.aborted || !this.state) break;
+
+      const vAction = parseVisualActionResponse(rawResponse, nextTask.id);
+      const maskedVisual = maskVisualActionForDisplay(vAction);
+      const mappedAction = mapVisualToProposedAction(maskedVisual);
+
+      this.state = {
+        ...this.state,
+        currentAction: mappedAction,
+        ...(settings.agent.enableScreenshots && !vAction.isCredentialField
+          ? { lastScreenshotDataUrl: capture.dataUrl }
+          : {}),
+      };
+
+      if (vAction.action === 'ask_user' || vAction.isCredentialField) {
+        const isSecret = Boolean(vAction.isCredentialField);
+        await this.emitViewportActivity({
+          status: 'waiting',
+          phase: 'waiting',
+          label: isSecret ? 'Waiting for secure credential entry' : 'Waiting for user input',
+        });
+        this.state = {
+          ...this.state,
+          status: 'waiting_user_input',
+          finalStatus: 'NEEDS_USER_INPUT',
+          pendingUserInput: {
+            id: makeId('input'),
+            taskId: nextTask.id,
+            kind: isSecret
+              ? 'credential'
+              : /captcha|2fa|otp/i.test(`${vAction.observation} ${vAction.reason}`)
+                ? 'captcha'
+                : 'clarification',
+            prompt: vAction.credentialPromptLabel ?? vAction.reason,
+            reason: vAction.observation,
+            secret: isSecret,
+            targetLocation: vAction.location,
+            targetLabel: vAction.target,
+            createdAt: Date.now(),
+          },
+          blockerReason: vAction.reason,
+          currentAction: null,
+        };
+        await this.logActivity({
+          phase: 'waiting_user_input',
+          level: 'warn',
+          title: isSecret ? 'Waiting for masked password input' : 'Waiting for user input',
+          detail: vAction.reason,
+          taskId: nextTask.id,
+          settings,
+        });
+        break;
+      }
+
+      if (vAction.action === 'fail') {
+        await this.emitViewportActivity({
+          status: 'failed',
+          phase: 'failed',
+          label: `Blocked: ${vAction.reason.slice(0, 42)}`,
+          autoHideMs: 3200,
+        });
+        this.state = {
+          ...this.state,
+          status: 'failed',
+          finalStatus: 'FAILED',
+          blockerReason: vAction.reason,
+          plan: updateTaskInPlan(this.state.plan ?? activeVisualPlan, nextTask.id, {
+            status: 'failed',
+            lastError: vAction.reason,
+            verificationStatus: 'failed',
+          }),
+          currentAction: null,
+        };
+        await this.logActivity({
+          phase: 'error',
+          level: 'error',
+          title: `Visual task ${nextTask.id} failed`,
+          detail: vAction.reason,
+          taskId: nextTask.id,
+          settings,
+        });
+        break;
+      }
+
+      if (vAction.action === 'complete') {
+        this.state = {
+          ...this.state,
+          plan: updateTaskInPlan(this.state.plan ?? activeVisualPlan, nextTask.id, {
+            status: 'completed',
+            completedAt: Date.now(),
+            actualResult: vAction.observation,
+            evidence: [...(nextTask.evidence ?? []), `Visual observation: ${vAction.observation}`].slice(-8),
+            verificationStatus: 'verified',
+            resultSummary: vAction.reason,
+          }),
+          currentAction: null,
+        };
+        this.lastRecoveryFeedback = undefined;
+        await this.logActivity({
+          phase: 'verifying_result',
+          level: 'success',
+          title: `Visually verified task ${nextTask.id}`,
+          detail: vAction.observation,
+          taskId: nextTask.id,
+          settings,
+        });
+        continue;
+      }
+
+      if (vAction.action === 'replan') {
+        await this.emitViewportActivity({
+          status: 'active',
+          phase: 'recovering',
+          label: 'Replanning visual strategy...',
+        });
+        const replanPrompt = buildVerificationReplanPrompt({
+          objective: this.state.objective,
+          plan: this.state.plan ?? activeVisualPlan,
+          observation: this.state.lastObservation,
+          failureSummary: vAction.reason,
+          remainingGaps: [vAction.reason],
+          instructions: this.state.parsedInstructions,
+        });
+        const replanRaw = await this.requestReasoning({
+          prompt: replanPrompt,
+          imageDataUrl: capture.dataUrl,
+          settings,
+          instructions: this.state.parsedInstructions,
+          originForPreview: tabInfo?.url || 'browser-window',
+          dataSummary: ['Visual replanning step'],
+        });
+        const replanObj = extractJsonFromText(replanRaw) as {
+          tasks?: Array<Record<string, unknown>>;
+          blocked?: boolean;
+          reason?: string;
+        } | null;
+        if (replanObj?.tasks && replanObj.tasks.length > 0 && this.state.plan) {
+          this.state = {
+            ...this.state,
+            plan: replaceRemainingTasks(
+              this.state.plan,
+              replanObj.tasks as Array<{
+                id?: string;
+                description: string;
+                priority?: 'high' | 'medium' | 'low';
+                dependencies?: string[];
+                completionCriteria?: string;
+              }>
+            ),
+            currentAction: null,
+          };
+          continue;
+        }
+      }
+
+      if (vAction.action === 'request_approval' || isHighRiskVisualAction(vAction)) {
+        const approvalId = makeId('appr');
+        this.state = {
+          ...this.state,
+          status: 'waiting_approval',
+          finalStatus: 'NEEDS_USER_APPROVAL',
+          pendingApproval: {
+            id: approvalId,
+            taskId: nextTask.id,
+            action: mappedAction,
+            actionCategory: 'sensitive',
+            reason: vAction.reason,
+            targetUrl: tabInfo?.url ?? 'browser-window',
+            createdAt: Date.now(),
+          },
+        };
+        await this.emitViewportActivity({
+          status: 'waiting',
+          phase: 'waiting',
+          label: `Approval needed: ${vAction.target}`,
+        });
+        await this.logActivity({
+          phase: 'waiting_approval',
+          level: 'warn',
+          title: 'Approval required for sensitive visual action',
+          detail: `${vAction.action} on "${vAction.target}": ${vAction.reason}`,
+          taskId: nextTask.id,
+          actionType: mappedAction.type,
+          settings,
+        });
+
+        const approved = await this.waitForApprovalResolution(approvalId);
+        if (!this.state) break;
+        if (!approved) {
+          this.state = {
+            ...this.state,
+            status: this.state.status === 'stopped' ? 'stopped' : 'paused',
+            finalStatus:
+              this.state.status === 'stopped' ? 'STOPPED_BY_USER' : 'NEEDS_USER_APPROVAL',
+            pendingApproval: null,
+            blockerReason: 'User declined approval for sensitive action.',
+            currentAction: null,
+          };
+          break;
+        }
+        this.state = {
+          ...this.state,
+          status: 'running',
+          finalStatus: undefined,
+          pendingApproval: null,
+        };
+        await this.persistState();
+        if (vAction.action === 'request_approval') {
+          continue;
+        }
+      }
+
+      const fingerprint = computeVisualActionFingerprint(vAction, capture);
+      const nextHistory = [
+        ...this.state.actionHistory,
+        {
+          taskId: nextTask.id,
+          actionType: mappedAction.type,
+          fingerprint,
+          url: tabInfo?.url ?? capture.window?.title ?? 'browser-window',
+          ok: true,
+          timestamp: Date.now(),
+        },
+      ].slice(-100);
+      const loopCheck = detectActionLoop(
+        nextHistory,
+        settings.agent.loopDetectionWindow,
+        settings.agent.loopRepeatThreshold
+      );
+      if (loopCheck.detected) {
+        this.state = {
+          ...this.state,
+          status: 'waiting_user_input',
+          finalStatus: 'NEEDS_USER_INPUT',
+          pendingUserInput: {
+            id: makeId('input'),
+            taskId: nextTask.id,
+            kind: 'clarification',
+            prompt: `${loopCheck.reason} How should the agent proceed?`,
+            reason: vAction.observation,
+            createdAt: Date.now(),
+          },
+          blockerReason: loopCheck.reason,
+          currentAction: null,
+        };
+        await this.emitViewportActivity({
+          status: 'waiting',
+          phase: 'waiting',
+          label: 'Paused: repeated visual action loop',
+        });
+        break;
+      }
+
+      await this.emitViewportActivity({
+        status: 'active',
+        phase: mapVisualActionToViewportPhase(vAction.action),
+        label: `${vAction.action}: ${vAction.target.slice(0, 36)}`,
+      });
+
+      let outcome: Awaited<ReturnType<ComputerUseEngine['executeVisualAction']>>;
+      try {
+        outcome = await this.computerUse.executeVisualAction({
+          action: vAction,
+          capture,
+          titleHint: tabInfo?.title ?? capture.window?.title,
+          fastMode: useFastMode,
+        });
+      } catch (execErr) {
+        const failureKind = classifyFailure(execErr).kind;
+        if (failureKind === 'companion_disconnected' || failureKind === 'screen_unavailable') {
+          await this.pauseForCompanionReconnect(nextTask.id, execErr, settings);
+          break;
+        }
+        throw execErr;
+      }
+
+      this.lastVisualCapture = outcome.afterCapture;
+      if (!outcome.screenChanged && ['click', 'double_click', 'type', 'press_key'].includes(vAction.action)) {
+        this.visualNoChangeStreak += 1;
+        this.lastRecoveryFeedback = `Previous visual ${vAction.action} on "${vAction.target}" caused negligible screen change. Switched to high-resolution careful mode; verify target position, scroll, or focus explicitly.`;
+      } else {
+        this.visualNoChangeStreak = 0;
+        this.lastRecoveryFeedback = undefined;
+      }
+
+      this.visualStepHistory = [
+        ...this.visualStepHistory,
+        `${vAction.action}("${maskedVisual.target}") -> changed=${outcome.screenChanged} | obs=${vAction.observation.slice(0, 90)}`,
+      ].slice(-12);
+
+      const updatedTask = updateTaskInPlan(this.state.plan ?? activeVisualPlan, nextTask.id, {
+        expectedResult: nextTask.expectedResult ?? vAction.expectedResult,
+        actualResult: outcome.message,
+        evidence: [
+          ...(nextTask.evidence ?? []),
+          `${vAction.action} on "${maskedVisual.target}" (change=${outcome.changeScore.toFixed(2)})`,
+        ].slice(-8),
+      });
+
+      this.state = {
+        ...this.state,
+        plan: updatedTask,
+        actionHistory: nextHistory,
+        totalActionsExecuted: this.state.totalActionsExecuted + 1,
+        visualActionCount: (this.state.visualActionCount ?? 0) + 1,
+        lastScreenshotDataUrl:
+          settings.agent.enableScreenshots && !vAction.isCredentialField
+            ? outcome.afterCapture.dataUrl
+            : this.state.lastScreenshotDataUrl,
+        currentAction: null,
+        updatedAt: Date.now(),
+      };
+
+      await this.logActivity({
+        phase: 'mouse_keyboard_action',
+        level: outcome.screenChanged ? 'success' : 'warn',
+        title: outcome.message,
+        detail: `Expected: ${vAction.expectedResult} (visual delta=${outcome.changeScore.toFixed(2)})`,
+        taskId: nextTask.id,
+        actionType: mappedAction.type,
+        settings,
+      });
+    }
+  }
+
+  private async verifyFinalVisualObjective(settings: ExtensionSettings): Promise<void> {
+    if (!this.state || !this.state.plan) return;
+    const activePlan = this.state.plan;
+    const tabInfo =
+      typeof this.state.targetTabId === 'number'
+        ? await chrome.tabs?.get?.(this.state.targetTabId).catch(() => null)
+        : null;
+
+    await this.emitViewportActivity({
+      status: 'active',
+      phase: 'verifying',
+      label: 'Verifying completion visually...',
+    });
+    await this.logActivity({
+      phase: 'verifying_result',
+      level: 'info',
+      title: 'Running final visual verification check',
+      settings,
+    });
+
+    let completed: boolean;
+    let summary: string;
+    let remainingGaps: string[];
+    let expectedResults: string[] = [];
+    let actualResults: string[] = [];
+    let evidence: string[] = [];
+
+    try {
+      const freshCapture = await this.computerUse.captureObservation({
+        titleHint: tabInfo?.title ?? this.lastVisualCapture?.window?.title,
+        fastMode: false,
+        focusFirst: false,
+      });
+      this.lastVisualCapture = freshCapture;
+
+      const verifyPrompt = buildVisualVerificationPromptText({
+        objective: this.state.objective,
+        plan: activePlan,
+        capture: freshCapture,
+        activeTabUrl: tabInfo?.url,
+        activeTabTitle: freshCapture.window?.title ?? tabInfo?.title,
+        evidenceLog: this.visualStepHistory,
+      });
+
+      const verifyRaw = await this.requestReasoning({
+        prompt: verifyPrompt,
+        imageDataUrl: freshCapture.dataUrl,
+        settings,
+        instructions: this.state.parsedInstructions,
+        originForPreview: tabInfo?.url || 'browser-window',
+        dataSummary: ['Final visual verification screenshot'],
+      });
+      const parsed = parseVisualVerificationResponse(verifyRaw);
+      const latestPlan = this.state?.plan ?? activePlan;
+      completed = parsed.objectiveCompleted && isPlanComplete(latestPlan);
+      summary = parsed.summary;
+      remainingGaps = parsed.remainingGaps;
+      expectedResults =
+        parsed.expectedResults.length > 0
+          ? parsed.expectedResults
+          : latestPlan.completionConditions;
+      actualResults = parsed.actualResults;
+      evidence =
+        parsed.evidence.length > 0 ? parsed.evidence : this.visualStepHistory.slice(-6);
+
+      const gapSig = remainingGaps.join('||').toLowerCase();
+      const verificationAttempts = this.state?.verificationAttempts ?? 0;
+      const limitsCheck = this.state
+        ? checkExecutionLimits(this.state, settings.agent)
+        : { exceeded: true };
+
+      if (
+        !completed &&
+        remainingGaps.length > 0 &&
+        verificationAttempts < 2 &&
+        gapSig !== this.lastVerificationGapSignature &&
+        !limitsCheck.exceeded &&
+        !this.runAbortController?.signal.aborted &&
+        this.state
+      ) {
+        this.lastVerificationGapSignature = gapSig;
+        await this.emitViewportActivity({
+          status: 'active',
+          phase: 'recovering',
+          label: 'Verification gaps found — replanning...',
+        });
+        this.state = {
+          ...this.state,
+          status: 'recovering',
+          verificationAttempts: verificationAttempts + 1,
+          recoveryNotes: [
+            ...this.state.recoveryNotes,
+            `Visual verification found gaps: ${remainingGaps.join('; ')}`,
+          ].slice(-20),
+        };
+        const replanRaw = await this.requestReasoning({
+          prompt: buildVerificationReplanPrompt({
+            objective: this.state.objective,
+            plan: latestPlan,
+            observation: this.state.lastObservation,
+            failureSummary: summary,
+            remainingGaps,
+            instructions: this.state.parsedInstructions,
+          }),
+          imageDataUrl: freshCapture.dataUrl,
+          settings,
+          instructions: this.state.parsedInstructions,
+          originForPreview: tabInfo?.url || 'browser-window',
+          dataSummary: ['Visual verification gap recovery replan'],
+        });
+        const replanObj = extractJsonFromText(replanRaw) as
+          | { blocked?: boolean; reason?: string; tasks?: Array<Record<string, unknown>> }
+          | null;
+        if (replanObj && !replanObj.blocked && Array.isArray(replanObj.tasks) && replanObj.tasks.length > 0 && this.state) {
+          this.state = {
+            ...this.state,
+            status: 'running',
+            plan: replaceRemainingTasks(
+              latestPlan,
+              replanObj.tasks as Array<{
+                id?: string;
+                description: string;
+                priority?: 'high' | 'medium' | 'low';
+                dependencies?: string[];
+                completionCriteria?: string;
+              }>
+            ),
+          };
+          await this.runVisualLoop();
+          return;
+        }
+      }
+    } catch (err) {
+      const serialized = serializeError(err, 'AI');
+      completed = false;
+      summary = `Visual verification could not confirm completion (${serialized.message}).`;
+      remainingGaps = [serialized.message];
+    }
+
+    if (!this.state) return;
+    const planForUpdate = this.state.plan ?? activePlan;
+    this.state = {
+      ...this.state,
+      status: completed ? 'completed' : 'paused',
+      finalStatus: completed ? 'COMPLETED' : 'FAILED',
+      completedAt: completed ? Date.now() : undefined,
+      finalSummary: summary,
+      finalVerification: {
+        objectiveCompleted: completed,
+        summary,
+        expectedResults,
+        actualResults,
+        evidence,
+        remainingGaps,
+        recoveryHistory: this.state.recoveryNotes,
+        verifiedAt: Date.now(),
+      },
+      blockerReason: completed ? undefined : summary,
+      plan: {
+        ...planForUpdate,
+        status: completed ? 'completed' : planForUpdate.status,
+      },
+      currentTaskId: null,
+      currentAction: null,
+    };
+
+    await this.emitViewportActivity(
+      completed
+        ? {
+            status: 'completed',
+            phase: 'completed',
+            label: 'Objective visually verified complete',
+            autoHideMs: 2000,
+          }
+        : { status: 'failed', phase: 'failed', label: 'Visual verification incomplete', autoHideMs: 3200 }
+    );
+
+    await this.logActivity({
+      phase: completed ? 'completed' : 'recovering',
+      level: completed ? 'success' : 'warn',
+      title: completed ? 'Objective visually completed & verified' : 'Visual verification incomplete',
+      detail: summary,
+      settings,
+    });
+
+    if (completed && this.state) {
+      await archiveAutonomousSession(this.state);
+    }
+  }
+
+  public async submitUserInput(params: {
+    value?: string;
+    cancelled?: boolean;
+    submitWithEnter?: boolean;
+  }): Promise<AutonomousSessionState | null> {
+    await this.hydrateOrReconcile();
+    if (!this.state) return null;
+
+    const pending = this.state.pendingUserInput;
+    const settings = await loadSettings();
+
+    if (params.cancelled) {
+      await this.nativeBridge.releaseAll();
+      this.state = {
+        ...this.state,
+        pendingUserInput: null,
+        status: 'stopped',
+        finalStatus: 'STOPPED_BY_USER',
+        blockerReason: 'User cancelled input prompt.',
+      };
+      await this.persistState();
+      return this.state;
+    }
+
+    if (pending?.kind === 'credential' && pending.secret) {
+      const secretBuffer = typeof params.value === 'string' ? params.value : '';
+      if (!secretBuffer) {
+        throw new CodePilotError(
+          'VALIDATION',
+          'INVALID_CREDENTIAL_INPUT',
+          'Masked credential input cannot be empty.'
+        );
+      }
+      if (!this.lastVisualCapture) {
+        this.lastVisualCapture = await this.computerUse.captureObservation({
+          fastMode: false,
+          focusFirst: true,
+        });
+      }
+      try {
+        await this.computerUse.executeMaskedSecretEntry({
+          secretValue: secretBuffer,
+          capture: this.lastVisualCapture,
+          targetLocation: pending.targetLocation,
+          titleHint: this.lastVisualCapture.window?.title,
+          submitWithEnter: params.submitWithEnter ?? true,
+        });
+      } finally {
+        params.value = undefined;
+      }
+
+      this.state = {
+        ...this.state,
+        pendingUserInput: null,
+        blockerReason: undefined,
+        finalStatus: undefined,
+      };
+      await this.logActivity({
+        phase: 'mouse_keyboard_action',
+        level: 'success',
+        title: 'Entered masked user credential securely',
+        detail: 'Secret credential typed into browser and discarded from memory (never logged or stored).',
+        taskId: pending.taskId,
+        settings,
+      });
+      return this.resume();
+    }
+
+    const userNote = typeof params.value === 'string' ? params.value.trim() : '';
+    this.state = {
+      ...this.state,
+      pendingUserInput: null,
+      blockerReason: undefined,
+      finalStatus: undefined,
+      recoveryNotes: userNote
+        ? [...this.state.recoveryNotes, `User response: ${userNote}`].slice(-20)
+        : this.state.recoveryNotes,
+    };
+    await this.logActivity({
+      phase: 'understanding',
+      level: 'info',
+      title: 'Received user input — continuing task',
+      settings,
+    });
+    return this.resume();
   }
 
   private async handleEngineError(err: unknown, settings: ExtensionSettings): Promise<void> {
@@ -1858,6 +2866,7 @@ export class AutonomousExecutionEngine {
     if (!this.state) return null;
     this.runAbortController?.abort(new DOMException('Paused by user', 'AbortError'));
     void this.deps.geminiBridge.cancelPrompt(this.state.geminiTabId).catch(() => undefined);
+    void this.nativeBridge.releaseAll().catch(() => undefined);
     this.scheduleKeepalive(false);
     await this.emitViewportActivity({ status: 'idle', phase: 'idle', label: '' });
     this.state = {
@@ -1911,7 +2920,9 @@ export class AutonomousExecutionEngine {
 
     this.state = {
       ...this.state,
+      pendingUserInput: null,
       status: nextPlan ? 'running' : 'planning',
+      finalStatus: undefined,
       plan: nextPlan,
       blockerReason: undefined,
       updatedAt: Date.now(),
@@ -1926,6 +2937,15 @@ export class AutonomousExecutionEngine {
     if (!this.loopRunning) {
       if (!this.state.plan) {
         void this.planAndRun(settings);
+      } else if (this.state.executionMode === 'visual_computer_use') {
+        this.loopRunning = true;
+        this.scheduleKeepalive(true);
+        void this.runVisualLoop()
+          .catch((err) => this.handleEngineError(err, settings))
+          .finally(() => {
+            this.loopRunning = false;
+            this.scheduleKeepalive(false);
+          });
       } else {
         this.loopRunning = true;
         this.scheduleKeepalive(true);
@@ -1973,6 +2993,7 @@ export class AutonomousExecutionEngine {
     this.runAbortController?.abort(new DOMException(reason, 'AbortError'));
     this.deps.aiClient.cancelAll();
     void this.deps.geminiBridge.cancelPrompt(this.state?.geminiTabId).catch(() => undefined);
+    void this.nativeBridge.emergencyStop().catch(() => undefined);
     this.scheduleKeepalive(false);
 
     if (!this.state) {
@@ -1985,7 +3006,9 @@ export class AutonomousExecutionEngine {
     this.state = {
       ...this.state,
       status: 'stopped',
+      finalStatus: 'STOPPED_BY_USER',
       pendingApproval: null,
+      pendingUserInput: null,
       pendingContextPreview: null,
       pendingProviderFallback: null,
       currentAction: null,

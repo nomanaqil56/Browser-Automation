@@ -1,12 +1,15 @@
 # Browser-Automation (`v3.0.0`)
 
-**Browser-Automation** is a general-purpose, Antigravity-inspired **Autonomous AI Browser Agent** Chrome Extension (Manifest V3) that understands natural-language objectives, follows [`agent.md`](agent.md), uses your logged-in **Gemini web session** (`https://gemini.google.com`) or optional Local/Cloud AI models, drives real browser tabs safely, displays a live viewport activity border during execution, verifies outcomes before claiming success, and recovers gracefully from failures.
+**Browser-Automation** (`v3.0.0`) is a general-purpose, Antigravity-inspired **Autonomous Visual Computer-Use Browser Agent** Chrome Extension (Manifest V3) paired with a Windows 11 Native Desktop Companion. It sees rendered browser screens, reasons via multimodal Vision AI (**Google Gemini API**, **OpenAI Vision**, **Local LM Studio VLM**, or **Gemini Web**), operates the browser via DPI-aware OS mouse & keyboard interactions (with controlled DOM fallback), displays a live viewport activity glow, masks credentials cleanly, and verifies completion before claiming success.
 
 ---
 
 ## Core Capabilities
 
-- **Monochromatic Antigravity-Inspired Interface (`v3.0.0`):** Conversation-first black, charcoal, grey, and white Side Panel with minimal controls (`Agent`, `agent.md`, `Code`, `History`, `Settings`), live task progress, inline approval gates, structured completion reports, and expandable advanced/developer drawers.
+- **Visual Computer-Use Primary Loop (`native/` + `src/computer-use/`):** Captures browser windows with Per-Monitor DPI awareness (`2560x1600` scaled displays supported), sends compressed screenshots to Vision AI, maps coordinates accurately onto Win32 physical screen space, and executes real OS `SendInput` mouse/keyboard controls via Chrome Native Messaging (`com.browserautomation.companion`), falling back to DOM execution only when configured and appropriate.
+- **Multimodal Vision Providers & Honest Capability Detection:** Supports **Google Gemini API** (`gemini-2.5-flash`), **OpenAI Vision** (`gpt-4o-mini`), **Local LM Studio VLMs** (`Qwen2.5-VL`, `LLaVA`, etc.), and **Gemini Web** (`gemini.google.com` clipboard/file image attachment with honest `VISION_ATTACHMENT_UNSUPPORTED` detection), rejecting text-only models cleanly before false visual execution.
+- **Masked Credential Protection:** Never logs, stores, screenshots, or auto-types sensitive passwords/OTPs — prompts inline via a masked `input[type="password"]` gate and wipes memory immediately after OS typing.
+- **Monochromatic Antigravity-Inspired Interface (`v3.0.0`):** Conversation-first black, charcoal, grey, and white Side Panel with minimal controls (`Agent`, `agent.md`, `Code`, `History`, `Settings`), Companion setup helper, live task progress, inline approval/input gates, and structured verification reports.
 - **Live Browser Activity Visualization:** Displays a subtle Shadow-DOM-isolated animated glowing border around the active webpage viewport when analyzing, inspecting, clicking, typing, scrolling, navigating, or verifying, clearly distinguishing active, waiting, error, and completed states and fading away automatically when idle or finished.
 - **Free Gemini Browser-Session Integration + Automatic Initialization (`gemini.google.com`):** Automatically detects the active tab, reconciles saved session state, probes available Gemini/Local AI providers, connects through your signed-in Gemini tab without API keys or credential extraction, and offers minimal 1-click recovery prompts when sign-in or origin permissions are required.
 - **General-Purpose `agent.md` Instruction Engine:** Operates across general websites and web applications (research, navigation, multi-tab workflows, data extraction, form interaction, comparison, repetitive workflows, and online dev tools) while keeping GUVI as an optional coding adapter.
@@ -19,10 +22,12 @@
 ## Architecture Overview
 
 ```
-agent.md                        # Primary autonomous agent instruction template
-public/manifest.json            # Manifest V3 config (storage, sidePanel, activeTab, scripting, tabs, alarms)
+agent.md                        # Visual-primary autonomous agent instruction template
+public/manifest.json            # Manifest V3 config (storage, sidePanel, activeTab, scripting, tabs, alarms, nativeMessaging)
+native/                         # Windows 11 Native Desktop Companion (Python 3.11 + Win32 DPI-aware capture/SendInput + HKCU installer)
 src/
-  agent/                        # agent.md parser, planner, action validator, guardrails, recovery, execution engine
+  computer-use/                 # Chrome Native Messaging bridge, DPI coordinate mapper, vision prompts/parsers, ComputerUseEngine
+  agent/                        # agent.md parser, planner, action validator, guardrails, recovery, visual + DOM execution engine
   gemini/                       # Gemini Web Bridge, prompt builders (untrusted DOM isolation), JSON parsers
   browser/                      # Background tab controller (navigation, permissions, screenshots, action routing)
   background/                   # MV3 service worker, message router, permissions helper
@@ -73,6 +78,21 @@ dist/
 │   └── gemini-content.js
 └── sidepanel/
     └── index.html
+```
+
+## Installing the Windows 11 Native Desktop Companion (Visual Computer Use)
+
+After loading `dist/` in Chrome, Edge, or Brave, copy your Extension ID from `chrome://extensions` (or **Settings -> Limits** inside the side panel) and run the zero-admin HKCU installer once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File native\installer\install-native-host.ps1 -ExtensionId "<YOUR_EXTENSION_ID>"
+```
+
+To verify companion unit tests & host registration:
+
+```powershell
+python -m unittest discover -s native/tests -v
+powershell -ExecutionPolicy Bypass -File native\installer\install-native-host.ps1 -CheckOnly
 ```
 
 ### Loading Unpacked in Chrome / Edge / Brave

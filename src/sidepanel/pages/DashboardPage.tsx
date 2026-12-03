@@ -36,6 +36,7 @@ import type {
   ExecutionOutputResult,
   ExtractedProblem,
   GeminiTabStatus,
+  NativeCompanionStatus,
   PageContextSnapshot,
   ProviderAvailabilityInfo,
   SupportedLanguage,
@@ -52,6 +53,7 @@ interface DashboardPageProps {
   chatMessages: ChatMessage[];
   connectionStatus: ConnectionStatusInfo;
   geminiStatus: GeminiTabStatus | null;
+  companionStatus?: NativeCompanionStatus | null;
   providerAvailability: ProviderAvailabilityInfo | null;
   browserTabs: BrowserTabInfo[];
   selectedTargetTabId: number | null;
@@ -77,6 +79,12 @@ interface DashboardPageProps {
   onResolveApproval: (approved: boolean) => Promise<void>;
   onResolveContextPreview: (approved: boolean) => Promise<void>;
   onResolveProviderFallback?: (approved: boolean) => Promise<void>;
+  onSubmitUserInput?: (params: {
+    value?: string;
+    cancelled?: boolean;
+    submitWithEnter?: boolean;
+  }) => Promise<void>;
+  onRefreshCompanion?: (verifyCapture?: boolean) => Promise<unknown>;
   onReadProblem: () => Promise<void>;
   onSelectLanguage: (lang: SupportedLanguage) => Promise<void>;
   onSaveProblem: (problem: ExtractedProblem) => Promise<void>;
@@ -139,6 +147,14 @@ function getAgentStatusChip(
           ? 'border-white/50 bg-zinc-900 text-white'
           : 'border-zinc-800 bg-zinc-100 text-zinc-950',
       };
+    case 'waiting_user_input':
+      return {
+        label: 'Input Needed',
+        pulse: true,
+        classes: isDark
+          ? 'border-white/50 bg-zinc-900 text-zinc-100'
+          : 'border-zinc-800 bg-zinc-100 text-zinc-950',
+      };
     case 'paused':
       return {
         label: 'Paused',
@@ -185,6 +201,7 @@ export function DashboardPage({
   chatMessages,
   connectionStatus,
   geminiStatus,
+  companionStatus,
   providerAvailability,
   browserTabs,
   selectedTargetTabId,
@@ -210,6 +227,8 @@ export function DashboardPage({
   onResolveApproval,
   onResolveContextPreview,
   onResolveProviderFallback,
+  onSubmitUserInput,
+  onRefreshCompanion,
   onReadProblem,
   onSelectLanguage,
   onSaveProblem,
@@ -231,6 +250,8 @@ export function DashboardPage({
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
   const [activityView, setActivityView] = useState<'feed' | 'timeline'>('feed');
+  const [userInputValue, setUserInputValue] = useState('');
+  const [copiedInstallCmd, setCopiedInstallCmd] = useState(false);
   const isDark = theme === 'dark';
 
   const cardCls = `rounded-xl border p-3 transition-colors ${
@@ -276,6 +297,7 @@ export function DashboardPage({
     agentState?.status === 'paused' ||
     agentState?.status === 'paused_ambiguous' ||
     agentState?.status === 'waiting_approval' ||
+    agentState?.status === 'waiting_user_input' ||
     agentState?.status === 'waiting_context_preview' ||
     agentState?.status === 'waiting_provider_fallback';
 
@@ -420,6 +442,40 @@ export function DashboardPage({
             {geminiStatus?.errorMessage && connectionStatus.mode === 'gemini_web' && !isGeminiReady && (
               <p className={`text-[10px] truncate ${mutedText}`}>{geminiStatus.errorMessage}</p>
             )}
+            <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
+              {companionStatus && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshCompanion?.(false)}
+                  title={companionStatus.lastError ?? 'Check Windows Native Desktop Companion'}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 border transition-colors ${
+                    companionStatus.connected
+                      ? isDark
+                        ? 'border-zinc-700 bg-zinc-950 text-zinc-200'
+                        : 'border-zinc-300 bg-zinc-100 text-zinc-800'
+                      : isDark
+                        ? 'border-zinc-800 bg-zinc-950/60 text-zinc-400'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-500'
+                  }`}
+                >
+                  <span>
+                    {companionStatus.connected ? 'Visual OS Companion Ready' : 'Companion Offline (DOM Fallback)'}
+                  </span>
+                </button>
+              )}
+              {providerAvailability?.activeSupportsVision === false && (
+                <span
+                  title={providerAvailability.visionReason}
+                  className={`inline-flex items-center rounded border px-1.5 py-0.5 ${
+                    isDark
+                      ? 'border-zinc-600 bg-zinc-900 text-zinc-200'
+                      : 'border-zinc-400 bg-zinc-100 text-zinc-800'
+                  }`}
+                >
+                  Text-Only Model ({providerAvailability.recommendedVisionModel ?? 'Enable Vision'})
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -863,6 +919,131 @@ export function DashboardPage({
                 </div>
               )}
 
+              {/* Inline User Input / Masked Credential Prompt */}
+              {agentState.pendingUserInput && onSubmitUserInput && (
+                <div
+                  data-testid="pending-user-input-card"
+                  className={`rounded-lg border p-3 space-y-2 text-xs ${
+                    isDark
+                      ? 'border-white/40 bg-zinc-950 text-zinc-100'
+                      : 'border-zinc-800 bg-zinc-50 text-zinc-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldAlert className="h-4 w-4" />
+                      <span>
+                        {agentState.pendingUserInput.secret
+                          ? 'Masked Credential Input Required'
+                          : agentState.pendingUserInput.kind === 'companion_setup'
+                            ? 'Windows Desktop Companion Required'
+                            : 'User Input Needed'}
+                      </span>
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                        isDark
+                          ? 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                          : 'border-zinc-300 bg-white text-zinc-700'
+                      }`}
+                    >
+                      {agentState.pendingUserInput.kind}
+                    </span>
+                  </div>
+                  <p className="text-[11px]">{agentState.pendingUserInput.prompt}</p>
+                  <p className={`text-[10px] ${mutedText}`}>{agentState.pendingUserInput.reason}</p>
+
+                  {agentState.pendingUserInput.kind === 'companion_setup' ? (
+                    <div className="space-y-2">
+                      {companionStatus?.installCommand && (
+                        <div className="space-y-1">
+                          <code className="block rounded border border-zinc-800 bg-black/50 p-1.5 font-mono text-[10px] break-all">
+                            {companionStatus.installCommand}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard
+                                ?.writeText(companionStatus.installCommand ?? '')
+                                .then(() => {
+                                  setCopiedInstallCmd(true);
+                                  setTimeout(() => setCopiedInstallCmd(false), 2000);
+                                });
+                            }}
+                            className={subtleBtn}
+                          >
+                            {copiedInstallCmd ? 'Copied Install Command' : 'Copy Installer Command'}
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onRefreshCompanion?.(true).then(() => onResumeAgent())
+                          }
+                          className={`flex-1 py-1.5 ${primaryBtn}`}
+                        >
+                          Reconnect & Continue
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onSubmitUserInput({ cancelled: true })}
+                          className={`flex-1 py-1.5 ${subtleBtn}`}
+                        >
+                          Cancel Task
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <input
+                        type={agentState.pendingUserInput.secret ? 'password' : 'text'}
+                        aria-label={
+                          agentState.pendingUserInput.secret
+                            ? 'Sensitive credential input (masked)'
+                            : 'User response input'
+                        }
+                        autoComplete="off"
+                        value={userInputValue}
+                        onChange={(e) => setUserInputValue(e.target.value)}
+                        placeholder={
+                          agentState.pendingUserInput.secret
+                            ? 'Enter secret securely (never logged or saved)'
+                            : 'Type confirmation or clarification (optional if completed manually)'
+                        }
+                        className={inputCls}
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = userInputValue;
+                            setUserInputValue('');
+                            void onSubmitUserInput({ value: val, submitWithEnter: true });
+                          }}
+                          className={`flex-1 py-1.5 ${primaryBtn}`}
+                        >
+                          {agentState.pendingUserInput.secret
+                            ? 'Type Securely & Continue'
+                            : 'Submit & Continue'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserInputValue('');
+                            void onSubmitUserInput({ cancelled: true });
+                          }}
+                          className={`flex-1 py-1.5 ${subtleBtn}`}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Blocker / 1-Click Recovery Banner */}
               {agentState.blockerReason && (
                 <div
@@ -930,12 +1111,38 @@ export function DashboardPage({
                         : 'border-zinc-400 bg-zinc-100 text-zinc-800'
                   }`}
                 >
-                  <div className="font-semibold">
-                    {agentState.status === 'completed'
-                      ? 'Completed Report'
-                      : agentState.status === 'stopped'
-                        ? 'Execution Stopped Report'
-                        : 'Execution Failed Report'}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {agentState.status === 'completed'
+                        ? 'Completed Report'
+                        : agentState.status === 'stopped'
+                          ? 'Execution Stopped Report'
+                          : 'Execution Failed Report'}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {agentState.executionMode && (
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                            isDark
+                              ? 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                              : 'border-zinc-300 bg-white text-zinc-700'
+                          }`}
+                        >
+                          {agentState.executionMode === 'visual_computer_use' ? 'Visual OS' : 'DOM'}
+                        </span>
+                      )}
+                      {agentState.finalStatus && (
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                            isDark
+                              ? 'border-zinc-600 bg-zinc-900 text-zinc-200'
+                              : 'border-zinc-400 bg-white text-zinc-800'
+                          }`}
+                        >
+                          {agentState.finalStatus}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {(agentState.finalVerification?.summary ?? agentState.finalSummary) && (
                     <p className="leading-relaxed">

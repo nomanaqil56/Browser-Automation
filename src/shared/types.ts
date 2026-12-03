@@ -3,11 +3,23 @@ export type SupportedLanguage = 'C' | 'C++' | 'Java' | 'Python' | 'JavaScript';
 export type AIProviderMode = 'gemini_web' | 'local' | 'cloud';
 
 export type CloudProviderPreset =
+  | 'google_gemini'
   | 'openai'
   | 'openrouter'
   | 'groq'
   | 'together'
   | 'custom';
+
+export type ExecutionMode = 'visual_computer_use' | 'dom_fallback';
+
+export type FinalTaskStatus =
+  | 'COMPLETED'
+  | 'COMPLETED_WITH_LIMITATIONS'
+  | 'NEEDS_USER_APPROVAL'
+  | 'NEEDS_USER_INPUT'
+  | 'BLOCKED'
+  | 'FAILED'
+  | 'STOPPED_BY_USER';
 
 export type ConnectionState =
   | 'connected'
@@ -177,6 +189,9 @@ export interface AISettings {
 }
 
 export interface AgentExecutionSettings {
+  executionMode: ExecutionMode;
+  visualFastMode: boolean;
+  allowDomFallback: boolean;
   maxRetriesPerAction: number;
   maxTaskDurationMs: number;
   maxTotalActions: number;
@@ -519,12 +534,149 @@ export interface ExecutionPlan {
   updatedAt: number;
 }
 
+export type CompanionConnectionState =
+  | 'connected'
+  | 'disconnected'
+  | 'not_installed'
+  | 'permission_denied'
+  | 'screen_unavailable'
+  | 'connecting'
+  | 'error';
+
+export interface NativeCompanionStatus {
+  state: CompanionConnectionState;
+  hostName: string;
+  connected: boolean;
+  version?: string;
+  platform?: string;
+  dpiAwareness?: string;
+  extensionId?: string;
+  browserProcess?: string;
+  screenAvailable?: boolean;
+  virtualDesktop?: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+  lastCheckedAt: number;
+  lastError?: string;
+  installCommand?: string;
+}
+
+export interface VisionCapabilityInfo {
+  supportsVision: boolean;
+  mode: AIProviderMode;
+  model: string;
+  reason: string;
+  recommendedModel?: string;
+}
+
+export interface ScreenCaptureResult {
+  ok: boolean;
+  scope: 'browser_window' | 'desktop';
+  mimeType: 'image/jpeg' | 'image/png';
+  dataUrl: string;
+  byteLength: number;
+  imageWidth: number;
+  imageHeight: number;
+  screenLeft: number;
+  screenTop: number;
+  screenWidth: number;
+  screenHeight: number;
+  dpiScale: number;
+  virtualDesktop: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+  window?: {
+    hwnd: number;
+    title: string;
+    processName: string;
+    bounds: {
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+      width: number;
+      height: number;
+    };
+    dpiScale: number;
+  };
+  capturedAt: number;
+}
+
+export type VisualActionType =
+  | 'click'
+  | 'double_click'
+  | 'right_click'
+  | 'move_mouse'
+  | 'drag'
+  | 'type'
+  | 'press_key'
+  | 'hotkey'
+  | 'scroll'
+  | 'wait'
+  | 'focus_window'
+  | 'replan'
+  | 'ask_user'
+  | 'request_approval'
+  | 'complete'
+  | 'fail';
+
+export interface VisualProposedAction {
+  actionId: string;
+  taskId: string;
+  observation: string;
+  target: string;
+  action: VisualActionType;
+  location?: { x: number; y: number };
+  endLocation?: { x: number; y: number };
+  coordinateSpace?: 'image' | 'screen' | 'normalized';
+  text?: string;
+  key?: string;
+  modifiers?: Array<'ctrl' | 'alt' | 'shift' | 'meta'>;
+  scrollDelta?: number;
+  scrollDirection?: 'up' | 'down';
+  waitMs?: number;
+  isSensitive?: boolean;
+  isCredentialField?: boolean;
+  credentialPromptLabel?: string;
+  reason: string;
+  expectedResult: string;
+  riskLevel?: 'low' | 'medium' | 'high';
+  requiresApproval?: boolean;
+  finalReport?: {
+    objectiveCompleted: boolean;
+    summary: string;
+    expectedResults: string[];
+    actualResults: string[];
+    evidence: string[];
+    remainingGaps: string[];
+  };
+}
+
+export interface PendingUserInputRequest {
+  id: string;
+  taskId: string;
+  kind: 'credential' | 'clarification' | 'login' | 'captcha' | 'companion_setup' | 'verification';
+  prompt: string;
+  reason: string;
+  secret?: boolean;
+  targetLocation?: { x: number; y: number };
+  targetLabel?: string;
+  createdAt: number;
+}
+
 export type AgentSessionStatus =
   | 'idle'
   | 'planning'
   | 'running'
   | 'paused'
   | 'waiting_approval'
+  | 'waiting_user_input'
   | 'waiting_context_preview'
   | 'waiting_provider_fallback'
   | 'paused_ambiguous'
@@ -537,8 +689,12 @@ export type ActivityPhase =
   | 'understanding'
   | 'planning'
   | 'connecting_gemini'
+  | 'observing_screen'
+  | 'analyzing_screen'
+  | 'mouse_keyboard_action'
   | 'inspecting_page'
   | 'waiting_approval'
+  | 'waiting_user_input'
   | 'executing_action'
   | 'verifying_result'
   | 'recovering'
@@ -586,11 +742,13 @@ export interface TabObservationSummary {
   capturedAt: number;
 }
 
-export type ViewportIndicatorStatus = 'idle' | 'active' | 'waiting' | 'error' | 'completed';
+export type ViewportIndicatorStatus = 'idle' | 'active' | 'waiting' | 'error' | 'failed' | 'completed';
 
 export type ViewportIndicatorPhase =
   | 'idle'
+  | 'observing'
   | 'analyzing'
+  | 'interacting'
   | 'inspecting'
   | 'clicking'
   | 'typing'
@@ -598,7 +756,9 @@ export type ViewportIndicatorPhase =
   | 'navigating'
   | 'executing'
   | 'verifying'
+  | 'recovering'
   | 'waiting'
+  | 'failed'
   | 'error'
   | 'completed';
 
@@ -611,6 +771,9 @@ export interface ViewportActivityIndicatorPayload {
 
 export interface ProviderAvailabilityInfo {
   activeMode: AIProviderMode;
+  activeSupportsVision?: boolean;
+  visionReason?: string;
+  recommendedVisionModel?: string;
   geminiReady: boolean;
   geminiState: GeminiConnectionState;
   localReady: boolean;
@@ -664,6 +827,8 @@ export interface AutonomousSessionState {
   sessionId: string;
   objective: string;
   status: AgentSessionStatus;
+  executionMode?: ExecutionMode;
+  finalStatus?: FinalTaskStatus;
   agentMdSource: string;
   parsedInstructions: AgentInstructions;
   targetTabId: number | null;
@@ -672,9 +837,12 @@ export interface AutonomousSessionState {
   currentTaskId: string | null;
   currentAction: ProposedAction | null;
   pendingApproval: PendingApprovalRequest | null;
+  pendingUserInput?: PendingUserInputRequest | null;
   pendingContextPreview: PendingContextPreview | null;
   pendingProviderFallback?: PendingProviderFallback | null;
   activeReasoningMode?: AIProviderMode;
+  companionStatus?: NativeCompanionStatus;
+  visionCapability?: VisionCapabilityInfo;
   activityLog: ActivityLogEntry[];
   actionHistory: ActionHistoryRecord[];
   checkpoints: ExecutionCheckpoint[];
@@ -682,6 +850,8 @@ export interface AutonomousSessionState {
   retryCounters: Record<string, number>;
   verificationAttempts?: number;
   totalActionsExecuted: number;
+  visualActionCount?: number;
+  domFallbackUsed?: boolean;
   totalGeminiRequests: number;
   lastSuccessfulResponseAt?: number;
   lastObservation: PageObservation | null;
@@ -747,11 +917,16 @@ export type MessageType =
   | 'AGENT_CLEAR_SESSION'
   | 'AGENT_GET_STATE'
   | 'AGENT_RESOLVE_APPROVAL'
+  | 'AGENT_SUBMIT_USER_INPUT'
   | 'AGENT_RESOLVE_CONTEXT_PREVIEW'
   | 'AGENT_RESOLVE_PROVIDER_FALLBACK'
   | 'AGENT_UPDATE_AGENT_MD'
   | 'AGENT_GET_AGENT_MD'
-  | 'AGENT_STATE_CHANGED';
+  | 'AGENT_STATE_CHANGED'
+  // Windows Native Computer-Use Companion messages
+  | 'COMPANION_CHECK_STATUS'
+  | 'COMPANION_CAPTURE_SCREEN'
+  | 'COMPANION_EMERGENCY_STOP';
 
 export interface ExtensionMessage<T = unknown> {
   type: MessageType;

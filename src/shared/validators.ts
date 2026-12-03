@@ -17,7 +17,28 @@ import type {
   TaskExecutionMethod,
   TaskPriority,
   TaskStatus,
+  VisualActionType,
+  VisualProposedAction,
 } from './types';
+
+const VALID_VISUAL_ACTION_TYPES: ReadonlySet<VisualActionType> = new Set<VisualActionType>([
+  'click',
+  'double_click',
+  'right_click',
+  'move_mouse',
+  'drag',
+  'type',
+  'press_key',
+  'hotkey',
+  'scroll',
+  'wait',
+  'focus_window',
+  'replan',
+  'ask_user',
+  'request_approval',
+  'complete',
+  'fail',
+]);
 
 const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'READ_PROBLEM',
@@ -55,11 +76,15 @@ const VALID_MESSAGE_TYPES: ReadonlySet<MessageType> = new Set<MessageType>([
   'AGENT_CLEAR_SESSION',
   'AGENT_GET_STATE',
   'AGENT_RESOLVE_APPROVAL',
+  'AGENT_SUBMIT_USER_INPUT',
   'AGENT_RESOLVE_CONTEXT_PREVIEW',
   'AGENT_RESOLVE_PROVIDER_FALLBACK',
   'AGENT_UPDATE_AGENT_MD',
   'AGENT_GET_AGENT_MD',
   'AGENT_STATE_CHANGED',
+  'COMPANION_CHECK_STATUS',
+  'COMPANION_CAPTURE_SCREEN',
+  'COMPANION_EMERGENCY_STOP',
 ]);
 
 export const VALID_BROWSER_ACTION_TYPES: ReadonlySet<BrowserActionType> = new Set<BrowserActionType>([
@@ -625,6 +650,140 @@ export function validateExecutionPlan(raw: unknown, fallbackObjective = ''): Exe
     tasks,
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+export function validateVisualProposedAction(
+  raw: unknown,
+  fallbackTaskId = 'task-001'
+): VisualProposedAction {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CodePilotError('AI', 'INVALID_AI_RESPONSE', 'Visual action payload must be a JSON object.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawAction = typeof obj.action === 'string' ? obj.action.trim().toLowerCase() : '';
+  if (!VALID_VISUAL_ACTION_TYPES.has(rawAction as VisualActionType)) {
+    throw new CodePilotError(
+      'AGENT',
+      'ACTION_REJECTED',
+      `Unsupported or unsafe visual action proposed: "${rawAction || 'missing'}".`
+    );
+  }
+  const action = rawAction as VisualActionType;
+
+  const parsePoint = (candidate: unknown): { x: number; y: number } | undefined => {
+    if (typeof candidate !== 'object' || candidate === null) return undefined;
+    const p = candidate as Record<string, unknown>;
+    if (typeof p.x === 'number' && Number.isFinite(p.x) && typeof p.y === 'number' && Number.isFinite(p.y)) {
+      return { x: p.x, y: p.y };
+    }
+    return undefined;
+  };
+
+  const location = parsePoint(obj.location);
+  const endLocation = parsePoint(obj.endLocation);
+
+  if (
+    (action === 'click' ||
+      action === 'double_click' ||
+      action === 'right_click' ||
+      action === 'move_mouse') &&
+    !location
+  ) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', `Visual action "${action}" requires {x, y} location.`);
+  }
+  if (action === 'drag' && (!location || !endLocation)) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Visual action "drag" requires location and endLocation.');
+  }
+  if (action === 'type' && typeof obj.text !== 'string') {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Visual action "type" requires text.');
+  }
+  if (action === 'press_key' && (typeof obj.key !== 'string' || !obj.key.trim())) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Visual action "press_key" requires key.');
+  }
+  if (
+    action === 'hotkey' &&
+    (!Array.isArray(obj.modifiers) || obj.modifiers.length === 0 || typeof obj.key !== 'string' || !obj.key.trim())
+  ) {
+    throw new CodePilotError('AGENT', 'ACTION_REJECTED', 'Visual action "hotkey" requires modifiers and key.');
+  }
+
+  const modifiers = Array.isArray(obj.modifiers)
+    ? obj.modifiers.filter(
+        (m): m is 'ctrl' | 'alt' | 'shift' | 'meta' =>
+          typeof m === 'string' && ['ctrl', 'alt', 'shift', 'meta'].includes(m)
+      )
+    : undefined;
+
+  const rawFinalReport =
+    typeof obj.finalReport === 'object' && obj.finalReport !== null
+      ? (obj.finalReport as Record<string, unknown>)
+      : undefined;
+
+  const stringList = (val: unknown): string[] =>
+    Array.isArray(val) ? val.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+
+  return {
+    actionId:
+      typeof obj.actionId === 'string' && obj.actionId.trim()
+        ? obj.actionId.trim()
+        : `vact-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    taskId: typeof obj.taskId === 'string' && obj.taskId.trim() ? obj.taskId.trim() : fallbackTaskId,
+    observation:
+      typeof obj.observation === 'string' && obj.observation.trim()
+        ? obj.observation.trim()
+        : 'Observed current browser screen.',
+    target:
+      typeof obj.target === 'string' && obj.target.trim()
+        ? obj.target.trim()
+        : typeof obj.reason === 'string' && obj.reason.trim()
+          ? obj.reason.trim()
+          : action,
+    action,
+    location,
+    endLocation,
+    coordinateSpace:
+      obj.coordinateSpace === 'screen' || obj.coordinateSpace === 'normalized' || obj.coordinateSpace === 'image'
+        ? obj.coordinateSpace
+        : 'image',
+    text: typeof obj.text === 'string' ? obj.text : undefined,
+    key: typeof obj.key === 'string' && obj.key.trim() ? obj.key.trim() : undefined,
+    modifiers,
+    scrollDelta:
+      typeof obj.scrollDelta === 'number' && Number.isFinite(obj.scrollDelta)
+        ? Math.max(100, Math.min(2400, Math.round(obj.scrollDelta)))
+        : undefined,
+    scrollDirection: obj.scrollDirection === 'up' || obj.scrollDirection === 'down' ? obj.scrollDirection : undefined,
+    waitMs:
+      typeof obj.waitMs === 'number' && Number.isFinite(obj.waitMs)
+        ? Math.max(150, Math.min(15000, Math.round(obj.waitMs)))
+        : undefined,
+    isSensitive: Boolean(obj.isSensitive),
+    isCredentialField: Boolean(obj.isCredentialField),
+    credentialPromptLabel:
+      typeof obj.credentialPromptLabel === 'string' && obj.credentialPromptLabel.trim()
+        ? obj.credentialPromptLabel.trim()
+        : undefined,
+    reason:
+      typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim() : `Perform visual ${action}.`,
+    expectedResult:
+      typeof obj.expectedResult === 'string' && obj.expectedResult.trim()
+        ? obj.expectedResult.trim()
+        : `Visual ${action} updates UI state as expected.`,
+    riskLevel:
+      obj.riskLevel === 'high' || obj.riskLevel === 'medium' || obj.riskLevel === 'low' ? obj.riskLevel : 'low',
+    requiresApproval: typeof obj.requiresApproval === 'boolean' ? obj.requiresApproval : undefined,
+    finalReport: rawFinalReport
+      ? {
+          objectiveCompleted: Boolean(rawFinalReport.objectiveCompleted),
+          summary:
+            typeof rawFinalReport.summary === 'string' ? rawFinalReport.summary : 'Task verification completed.',
+          expectedResults: stringList(rawFinalReport.expectedResults),
+          actualResults: stringList(rawFinalReport.actualResults),
+          evidence: stringList(rawFinalReport.evidence),
+          remainingGaps: stringList(rawFinalReport.remainingGaps),
+        }
+      : undefined,
   };
 }
 

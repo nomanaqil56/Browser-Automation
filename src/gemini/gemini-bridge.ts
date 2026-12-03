@@ -212,6 +212,7 @@ export class GeminiWebBridge {
 
   public async sendPrompt(params: {
     prompt: string;
+    imageDataUrl?: string;
     preferredTabId?: number | null;
     startNewChat?: boolean;
     timeoutMs?: number;
@@ -244,6 +245,7 @@ export class GeminiWebBridge {
       type: 'GEMINI_SEND_PROMPT',
       payload: {
         prompt: params.prompt,
+        imageDataUrl: params.imageDataUrl,
         startNewChat: params.startNewChat,
         timeoutMs: params.timeoutMs,
       },

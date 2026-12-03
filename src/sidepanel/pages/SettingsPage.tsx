@@ -22,10 +22,13 @@ import type {
   ConversationSession,
   ExtensionSettings,
   GeminiTabStatus,
+  NativeCompanionStatus,
   PageContextSnapshot,
   PrivacySharingPolicy,
+  ProviderAvailabilityInfo,
   SupportedLanguage,
 } from '@/shared/types';
+import { isVisionModelId } from '@/ai/vision-capability';
 import { clearLocalAgentLogs } from '@/storage/agent-storage';
 import { exportSessionsToJson, exportSessionsToMarkdown } from '@/storage/history';
 import { exportSettingsJson, importSettingsJson } from '@/storage/settings';
@@ -34,6 +37,8 @@ interface SettingsPageProps {
   settings: ExtensionSettings;
   connectionStatus: ConnectionStatusInfo;
   geminiStatus: GeminiTabStatus | null;
+  companionStatus?: NativeCompanionStatus | null;
+  providerAvailability?: ProviderAvailabilityInfo | null;
   browserTabs: BrowserTabInfo[];
   pageContext: PageContextSnapshot | null;
   sessions: ConversationSession[];
@@ -42,6 +47,7 @@ interface SettingsPageProps {
   onSaveSettings: (next: ExtensionSettings, retestAi?: boolean) => Promise<ExtensionSettings>;
   onDiscoverModels: () => Promise<unknown>;
   onOpenGeminiTab: () => Promise<void>;
+  onRefreshCompanion?: (verifyCapture?: boolean) => Promise<unknown>;
   onClearHistory: () => Promise<void>;
   theme: 'dark' | 'light';
 }
@@ -60,6 +66,7 @@ export function SettingsPage({
   settings,
   connectionStatus,
   geminiStatus,
+  companionStatus,
   browserTabs,
   pageContext,
   sessions,
@@ -68,6 +75,7 @@ export function SettingsPage({
   onSaveSettings,
   onDiscoverModels,
   onOpenGeminiTab,
+  onRefreshCompanion,
   onClearHistory,
   theme,
 }: SettingsPageProps) {
@@ -77,6 +85,7 @@ export function SettingsPage({
   const [confirmClear, setConfirmClear] = useState(false);
   const [importText, setImportText] = useState('');
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [copiedHostCmd, setCopiedHostCmd] = useState(false);
   const [permissionsInfo, setPermissionsInfo] = useState<{ permissions: string[]; origins: string[] }>({
     permissions: [],
     origins: [],
@@ -467,9 +476,21 @@ export function SettingsPage({
                   type="text"
                   value={activeConfig.model}
                   onChange={(e) => updateActiveAI({ model: e.target.value })}
-                  placeholder="e.g. qwen2.5-coder-7b-instruct"
+                  placeholder={
+                    activeMode === 'cloud'
+                      ? 'e.g. gemini-2.5-flash or gpt-4o-mini'
+                      : 'e.g. qwen2.5-vl-7b-instruct'
+                  }
                   className={inputCls}
                 />
+
+                {activeConfig.model.trim() && (
+                  <p className="text-[10px] text-zinc-400">
+                    {isVisionModelId(activeConfig.model)
+                      ? 'Vision capable: supports screenshot-based Visual Computer Use.'
+                      : 'Text-only model: Visual Computer Use requires a vision model (gemini-2.5-flash, gpt-4o-mini, or local Qwen2.5-VL).'}
+                  </p>
+                )}
               </div>
 
               <label className="block space-y-1">
@@ -497,6 +518,110 @@ export function SettingsPage({
       {/* EXECUTION LIMITS & APPROVALS */}
       {section === 'agent' && (
         <div className="space-y-2.5">
+          <div className={subtleCard + ' space-y-2 text-xs'}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">Execution Mode & Windows Companion</span>
+              <button
+                type="button"
+                onClick={() => void onRefreshCompanion?.(true)}
+                className="text-[10px] underline"
+              >
+                Test Companion
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-zinc-400">Primary Execution Engine</span>
+              <select
+                value={draft.agent.executionMode}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: {
+                      ...draft.agent,
+                      executionMode:
+                        e.target.value === 'dom_fallback' ? 'dom_fallback' : 'visual_computer_use',
+                    },
+                  })
+                }
+                className={inputCls}
+              >
+                <option value="visual_computer_use">
+                  Visual Computer Use (Screen + OS Mouse/Keyboard)
+                </option>
+                <option value="dom_fallback">DOM Fallback Mode (Content Script Only)</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between text-xs">
+              <span>Adaptive Fast / Careful Visual Capture</span>
+              <input
+                type="checkbox"
+                checked={draft.agent.visualFastMode}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: { ...draft.agent, visualFastMode: e.target.checked },
+                  })
+                }
+              />
+            </label>
+
+            <label className="flex items-center justify-between text-xs">
+              <span>Allow secondary DOM fallback when offline</span>
+              <input
+                type="checkbox"
+                checked={draft.agent.allowDomFallback}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    agent: { ...draft.agent, allowDomFallback: e.target.checked },
+                  })
+                }
+              />
+            </label>
+
+            {companionStatus && (
+              <div className="rounded border border-zinc-800/70 p-2 text-[10px] space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">
+                    Status: {companionStatus.state}{' '}
+                    {companionStatus.version ? `(v${companionStatus.version})` : ''}
+                  </span>
+                  {companionStatus.extensionId && (
+                    <span className="font-mono text-zinc-400">
+                      ID: {companionStatus.extensionId.slice(0, 10)}...
+                    </span>
+                  )}
+                </div>
+                {companionStatus.lastError && (
+                  <p className="text-zinc-400 break-words">{companionStatus.lastError}</p>
+                )}
+                {!companionStatus.connected && companionStatus.installCommand && (
+                  <div className="space-y-1">
+                    <code className="block rounded bg-black/40 p-1 font-mono break-all">
+                      {companionStatus.installCommand}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(companionStatus.installCommand ?? '')
+                          .then(() => {
+                            setCopiedHostCmd(true);
+                            setTimeout(() => setCopiedHostCmd(false), 2000);
+                          });
+                      }}
+                      className="underline"
+                    >
+                      {copiedHostCmd ? 'Copied PowerShell Install Command' : 'Copy Install Command'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <label className="block space-y-1">
               <span className="text-[11px] text-zinc-400">Max Retries / Action</span>

@@ -102,6 +102,7 @@ export function Header({
     agentStatus === 'planning' ||
     agentStatus === 'recovering' ||
     agentStatus === 'waiting_approval' ||
+    agentStatus === 'waiting_user_input' ||
     agentStatus === 'waiting_context_preview';
 
   const navItems: Array<{ id: SidePanelTabId; label: string }> = [

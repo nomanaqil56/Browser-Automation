@@ -1,9 +1,11 @@
+import { CodePilotError } from '@/shared/errors';
 import type {
   AIModelInfo,
   AISettings,
   ConnectionStatusInfo,
 } from '@/shared/types';
 import { ModelManager, createProviderFromSettings } from './model-manager';
+import { assessVisionCapability, hasMultimodalImageContent } from './vision-capability';
 import type {
   ChatCompletionMessage,
   ChatCompletionOptions,
@@ -55,6 +57,22 @@ export class AIClient {
 
     const activeConfig =
       params.aiSettings.mode === 'cloud' ? params.aiSettings.cloud : params.aiSettings.local;
+
+    if (hasMultimodalImageContent(params.messages)) {
+      const visionInfo = assessVisionCapability(
+        params.aiSettings,
+        this.modelManager.getCachedModels(activeConfig.endpoint)
+      );
+      if (!visionInfo.supportsVision) {
+        throw new CodePilotError('AI', 'VISION_UNSUPPORTED', visionInfo.reason, {
+          details: visionInfo.recommendedModel
+            ? `Recommended vision model: ${visionInfo.recommendedModel}`
+            : undefined,
+          recoverable: true,
+        });
+      }
+    }
+
     const provider = createProviderFromSettings(params.aiSettings);
 
     try {

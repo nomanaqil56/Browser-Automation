@@ -364,6 +364,82 @@ function populateComposer(composer: HTMLElement, prompt: string): void {
   composer.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
 }
 
+function dataUrlToImageFile(dataUrl: string, fileName = 'browser-screen.jpg'): File | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx <= 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
+    const mimeType = mimeMatch?.[1] ?? 'image/jpeg';
+    const binary = atob(dataUrl.slice(commaIdx + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
+function countAttachedImagePreviews(doc: Document): number {
+  return doc.querySelectorAll(
+    'img[src^="blob:"], [aria-label*="Remove image" i], [aria-label*="Remove file" i], [data-test-id*="image-preview" i], upload-image-preview, .image-preview'
+  ).length;
+}
+
+async function attachScreenshotToGeminiComposer(
+  doc: Document,
+  composer: HTMLElement,
+  imageDataUrl: string
+): Promise<boolean> {
+  const file = dataUrlToImageFile(imageDataUrl);
+  if (!file || typeof DataTransfer === 'undefined') {
+    return false;
+  }
+
+  const beforePreviewCount = countAttachedImagePreviews(doc);
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+
+  composer.focus();
+  if (typeof ClipboardEvent !== 'undefined') {
+    const pasteEvent = new ClipboardEvent('paste', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: transfer,
+    });
+    composer.dispatchEvent(pasteEvent);
+  }
+
+  const fileInput = doc.querySelector('input[type="file"][accept*="image" i], input[type="file"]') as
+    | HTMLInputElement
+    | null;
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  if (countAttachedImagePreviews(doc) > beforePreviewCount) {
+    return true;
+  }
+
+  if (fileInput) {
+    try {
+      Object.defineProperty(fileInput, 'files', {
+        configurable: true,
+        get: () => transfer.files,
+      });
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      if (countAttachedImagePreviews(doc) > beforePreviewCount) {
+        return true;
+      }
+    } catch {
+      // Ignore strict DataTransfer/Input restrictions and fail honestly below.
+    }
+  }
+
+  return false;
+}
+
 function isSendButtonEnabled(btn: HTMLButtonElement | null): btn is HTMLButtonElement {
   if (!btn) return false;
   return !btn.disabled && btn.getAttribute('aria-disabled') !== 'true';
@@ -428,6 +504,7 @@ export function createGeminiContentController(targetDoc: Document = document, ov
 
   async function sendPromptAndWait(params: {
     prompt: string;
+    imageDataUrl?: string;
     startNewChat?: boolean;
     timeoutMs?: number;
   }): Promise<GeminiPromptCompletion> {
@@ -507,6 +584,22 @@ export function createGeminiContentController(targetDoc: Document = document, ov
     const beforeCount = beforeContainers.length;
     const beforeLastText =
       beforeCount > 0 ? extractCleanResponseText(beforeContainers[beforeCount - 1]!) : '';
+
+    if (params.imageDataUrl) {
+      const attached = await attachScreenshotToGeminiComposer(
+        targetDoc,
+        composer,
+        params.imageDataUrl
+      );
+      if (!attached) {
+        throw new CodePilotError(
+          'GEMINI',
+          'VISION_ATTACHMENT_UNSUPPORTED',
+          'Gemini Web composer did not accept programmatic screenshot attachment in this browser session. Use Google Gemini API, OpenAI Vision, or Local LM Studio VLM for visual computer-use automation.',
+          { recoverable: true }
+        );
+      }
+    }
 
     populateComposer(composer, params.prompt);
     const sendButton = await waitForSendEnabled(3000);
@@ -747,6 +840,7 @@ export function createGeminiContentController(targetDoc: Document = document, ov
         case 'GEMINI_SEND_PROMPT': {
           const payload = (msg.payload ?? {}) as {
             prompt?: string;
+            imageDataUrl?: string;
             startNewChat?: boolean;
             timeoutMs?: number;
           };
@@ -755,6 +849,7 @@ export function createGeminiContentController(targetDoc: Document = document, ov
           }
           const result = await sendPromptAndWait({
             prompt: payload.prompt,
+            imageDataUrl: typeof payload.imageDataUrl === 'string' ? payload.imageDataUrl : undefined,
             startNewChat: payload.startNewChat,
             timeoutMs: payload.timeoutMs,
           });

@@ -20,6 +20,7 @@ import type {
   GeminiTabStatus,
   InsertCodeResult,
   MessageResponse,
+  NativeCompanionStatus,
   PageContextSnapshot,
   ProviderAvailabilityInfo,
   SolutionResponse,
@@ -76,6 +77,7 @@ export function useExtensionState() {
     lastCheckedAt: null,
   });
   const [geminiStatus, setGeminiStatus] = useState<GeminiTabStatus | null>(null);
+  const [companionStatus, setCompanionStatus] = useState<NativeCompanionStatus | null>(null);
   const [providerAvailability, setProviderAvailability] = useState<ProviderAvailabilityInfo | null>(
     null
   );
@@ -149,6 +151,21 @@ export function useExtensionState() {
         setProviderAvailability(info);
       }
       return info ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshCompanionStatus = useCallback(async (verifyCapture = false) => {
+    try {
+      const status = await sendRuntimeMessage<NativeCompanionStatus>({
+        type: 'COMPANION_CHECK_STATUS',
+        payload: { verifyCapture },
+      });
+      if (status) {
+        setCompanionStatus(status);
+      }
+      return status ?? null;
     } catch {
       return null;
     }
@@ -342,6 +359,7 @@ export function useExtensionState() {
           testConnection(loadedSettings),
           refreshGeminiStatus(),
           detectProviders(),
+          refreshCompanionStatus(false),
           refreshBrowserTabs(),
           refreshAgentState(),
         ]);
@@ -369,6 +387,9 @@ export function useExtensionState() {
       if (msg.type === 'AGENT_STATE_CHANGED' && msg.payload) {
         const nextAgentState = msg.payload as unknown as AutonomousSessionState;
         setAgentState(nextAgentState);
+        if (nextAgentState.companionStatus) {
+          setCompanionStatus(nextAgentState.companionStatus);
+        }
         if (typeof nextAgentState.targetTabId === 'number') {
           setSelectedTargetTabId((prev) => {
             if (prev !== nextAgentState.targetTabId) {
@@ -572,6 +593,22 @@ export function useExtensionState() {
     });
     setAgentState(state);
   }, []);
+
+  const submitAgentUserInput = useCallback(
+    async (params: { value?: string; cancelled?: boolean; submitWithEnter?: boolean }) => {
+      setErrorBanner(null);
+      try {
+        const state = await sendRuntimeMessage<AutonomousSessionState | null>({
+          type: 'AGENT_SUBMIT_USER_INPUT',
+          payload: params,
+        });
+        setAgentState(state);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    []
+  );
 
   const saveAgentMdText = useCallback(async (markdown: string) => {
     const saved = await saveAgentMarkdown(markdown);
@@ -989,6 +1026,7 @@ export function useExtensionState() {
     settings,
     connectionStatus,
     geminiStatus,
+    companionStatus,
     providerAvailability,
     browserTabs,
     selectedTargetTabId,
@@ -1012,6 +1050,7 @@ export function useExtensionState() {
     refreshPageContext,
     refreshBrowserTabs,
     refreshGeminiStatus,
+    refreshCompanionStatus,
     detectProviders,
     switchToLocalProvider,
     refreshAgentState,
@@ -1025,6 +1064,7 @@ export function useExtensionState() {
     resolveAgentApproval,
     resolveAgentContextPreview,
     resolveAgentProviderFallback,
+    submitAgentUserInput,
     saveAgentMdText,
     resetDefaultAgentMd,
     testConnection,
